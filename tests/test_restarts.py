@@ -261,3 +261,39 @@ class SystemctlTest(unittest.TestCase):
         with mock.patch.object(restarts.subprocess, "run") as run:
             self.assertEqual(restarts.young([]), [])
         run.assert_not_called()
+
+
+class ErrorBurstTest(unittest.TestCase):
+    """Fehlerzeilen im Journal nach dem Neustart gegen die Zeit davor (Fund vom 2026-12-02: Mailserver ohne Datenbankverbindung nach dem Neustart)."""
+
+    def burst(self, after, before):
+        def journal(name, since, until):
+            return after if since >= 1000 else before
+        with mock.patch.object(restarts, "journal_errors", side_effect=journal):
+            return restarts.error_burst("dovecot", 1000.0, 1060.0)
+
+    def test_many_new_errors_are_a_burst(self):
+        result = self.burst(["e"] * 66, [])
+        self.assertEqual((result["after"], result["before"], result["seconds"]), (66, 0, 60))
+        self.assertEqual(result["lines"], ["e"] * 3)
+
+    def test_few_errors_or_as_many_as_before_are_not(self):
+        self.assertEqual(self.burst(["e"] * 2, []), {})
+        self.assertEqual(self.burst(["e"] * 9, ["e"] * 3), {})
+        self.assertTrue(self.burst(["e"] * 10, ["e"] * 3))
+
+    def test_no_journal_no_answer(self):
+        with mock.patch.object(restarts, "journal_errors", return_value=None):
+            self.assertIsNone(restarts.error_burst("dovecot", 1000.0, 1060.0))
+
+    def test_journal_query(self):
+        with mock.patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, "a\n\nb\n", "")) as run:
+            self.assertEqual(restarts.journal_errors("dovecot", 1000.4, 1060.0), ["a", "b"])
+        args = run.call_args.args[0]
+        self.assertEqual(args[:5], ["journalctl", "-u", "dovecot.service", "-p", "err"])
+        self.assertIn("@1000", args)
+
+    def test_split_first(self):
+        first, rest = restarts.split_first(["dovecot", "mariadb", "redis@cache", "twguard-bot"],
+                                           Services().first)
+        self.assertEqual((first, rest), (["mariadb", "redis@cache"], ["dovecot", "twguard-bot"]))

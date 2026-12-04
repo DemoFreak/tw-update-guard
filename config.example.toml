@@ -86,6 +86,9 @@ silent = true
 # get renewed by the next reboot. ["*"] turns the offer off.
 exclude = ["dbus*", "systemd-*", "user@*", "getty@*", "serial-getty@*", "display-manager*",
            "NetworkManager*", "wicked*", "network*", "auditd"]
+# Restarted first; the others follow once these run steadily. Services that use a database
+# without telling systemd (After=) then find it running when they start.
+first = ["mariadb*", "mysql*", "postgresql*", "redis*", "memcached*"]
 
 [update]
 # Git working copy of tw-update-guard on this server; /update fetches the new

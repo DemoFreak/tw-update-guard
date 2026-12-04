@@ -1602,6 +1602,94 @@ class BotTest(unittest.TestCase):
             self.press(self.all_button("postfix", "twguard-bot", "zzz"))
         self.assertEqual(order, [(["postfix", "zzz"], {}), (["twguard-bot"], {"zzz": "maskiert"})])
 
+    # --- Neustart in Stufen und Fehlerprüfung (Fund vom 2026-12-02: Mailserver ohne Datenbankverbindung nach dem Neustart) ---
+
+    def finish_stage(self, *running):
+        with mock.patch.object(restarts, "pending", return_value=[]), \
+                mock.patch.object(restarts, "states", side_effect=lambda names: dict.fromkeys(names, "active")):
+            self.bot.watch_restart()
+
+    def test_databases_restart_first_the_rest_when_they_run(self):
+        self.offer("dovecot", "mariadb", "twguard-bot")
+        calls = []
+        with mock.patch.object(restarts, "start", side_effect=lambda names: calls.append(names) or {}):
+            self.press(self.all_button("dovecot", "mariadb", "twguard-bot"))
+            self.assertEqual(calls, [["mariadb"]])
+            self.assertIn("Dienste werden neu gestartet: mariadb (danach: dovecot, twguard-bot)", self.shown()[0])
+            sent = len(self.tg.sent)
+            self.found.return_value = []
+            self.finish_stage()
+            # Erste Stufe läuft: jetzt die übrigen, der Bot zuletzt; noch kein Ergebnis
+            self.assertEqual(calls, [["mariadb"], ["dovecot"], ["twguard-bot"]])
+            self.assertEqual(len(self.tg.sent), sent)
+            self.assertEqual(self.st().restart_request["services"], ["dovecot", "twguard-bot"])
+            self.finish_stage()
+        st = self.st()
+        self.assertEqual(st.restart_request, {})
+        # Ein Ergebnis für beide Stufen
+        result = next(text for text in self.tg.sent[sent:] if "neu gestartet:" in text)
+        self.assertIn("mariadb", result)
+        self.assertIn("dovecot", result)
+        # Fehlerprüfung vorgemerkt, für alle drei
+        self.assertEqual(set(st.restart_watch["services"]), {"mariadb", "dovecot", "twguard-bot"})
+
+    def test_without_database_one_stage_as_before(self):
+        self.offer("postfix", "sshd")
+        with mock.patch.object(restarts, "start", return_value={}) as start:
+            self.press(self.all_button("postfix", "sshd"))
+        start.assert_called_once_with(["postfix", "sshd"])
+        self.assertEqual(self.st().restart_request["later"], [])
+
+    def watch(self, due_in=-1, **services):
+        with state.locked(self.bot.cfg.state_dir) as st:
+            st.restart_watch = {"due": time.time() + due_in, "services": services or {"dovecot": time.time() - 70}}
+
+    def test_service_writing_errors_after_restart_is_reported_and_offered(self):
+        self.watch()
+        burst = {"after": 66, "before": 0, "seconds": 70, "lines": ["auth-worker: Error: sql: Not connected"]}
+        with mock.patch.object(restarts, "error_burst", return_value=burst):
+            self.bot.check_restart_errors()
+        self.assertEqual(self.st().restart_watch, {})
+        self.assertIn("dovecot schreibt seit dem Neustart Fehler (66 in 70 s, davor 0)", self.tg.sent[-2])
+        self.assertIn("Not connected", self.tg.sent[-2])
+        self.assertFalse(self.tg.silent[-2])  # mit Ton
+        text, buttons = self.shown()
+        self.assertIn("dovecot schreibt seit dem Neustart Fehler", text)
+        self.assertIn("restart:dovecot", actions(buttons))
+        # Der Knopf startet ihn erneut neu, auch ohne Eintrag in zypper ps; der Hinweis verschwindet
+        with mock.patch.object(restarts, "start", return_value={}) as start:
+            self.press("restart:dovecot")
+        start.assert_called_once_with(["dovecot"])
+        self.assertEqual(self.st().restart_suspects, {})
+
+    def test_quiet_service_or_unknown_journal_reports_nothing(self):
+        for burst in ({}, None):
+            with self.subTest(burst=burst):
+                self.watch()
+                sent = len(self.tg.sent)
+                with mock.patch.object(restarts, "error_burst", return_value=burst):
+                    self.bot.check_restart_errors()
+                self.assertEqual(len(self.tg.sent), sent)
+                self.assertEqual((self.st().restart_watch, self.st().restart_suspects), ({}, {}))
+
+    def test_error_check_waits_until_due(self):
+        self.watch(due_in=30)
+        with mock.patch.object(restarts, "error_burst") as burst:
+            self.bot.check_restart_errors()
+        burst.assert_not_called()
+        self.assertTrue(self.st().restart_watch)
+
+    def test_suspect_hint_expires_and_boot_clears(self):
+        with state.locked(self.bot.cfg.state_dir) as st:
+            st.restart_suspects = {"dovecot": {"after": 5, "before": 0, "seconds": 60,
+                                               "at": time.time() - bot_module.SUSPECT_MAX - 1},
+                                   "postfix": {"after": 5, "before": 0, "seconds": 60, "at": time.time()}}
+        self.bot.check_restart_errors()
+        self.assertEqual(set(self.st().restart_suspects), {"postfix"})
+        with state.locked(self.bot.cfg.state_dir) as st:
+            self.bot.after_boot(st)
+            self.assertEqual(st.restart_suspects, {})
+
     def test_button_cannot_restart_foreign_service(self):
         self.offer("sshd")
         self.found.return_value = ["sshd", "mariadb"]

@@ -406,6 +406,12 @@ then write /start@botname in the group again and repeat twguard telegram-ids."""
     'Telegram: zu viele Nachrichten, warte %d s': 'Telegram: too many messages, waiting %d s',
     'Wartezeit nach Too Many Requests, noch {n} s': 'waiting after Too Many Requests, {n} s left',
     'Sendepause, noch {n} s': 'sending paused, {n} s left',
+    '(danach: {services})': '(then: {services})',
+    '{service} schreibt seit dem Neustart Fehler ({after} in {seconds} s, davor {before}). Läuft laut systemd, arbeitet aber vermutlich nicht richtig:':
+        '{service} has been logging errors since the restart ({after} in {seconds} s, {before} before). systemd says it runs, but it probably does not work properly:',
+    '{service} schreibt seit dem Neustart Fehler ({after} in {seconds} s, davor {before})':
+        '{service} has been logging errors since the restart ({after} in {seconds} s, {before} before)',
+    '🔁 {service} erneut neu starten': '🔁 Restart {service} again',
     '%s ohne Antwort, womöglich trotzdem zugestellt; %d s Sendepause':
         '%s got no answer, possibly delivered anyway; sending paused for %d s',
     '(gekürzt, siehe journalctl)': '(shortened, see journalctl)',

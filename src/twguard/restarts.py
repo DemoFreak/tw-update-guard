@@ -17,6 +17,12 @@ from .state import State
 SYSTEMCTL_TIMEOUT = 60
 # So lange muss ein neu gestarteter Dienst aktiv sein, bevor er als erfolgreich gilt
 SETTLE_SECONDS = 10
+# So lange nach dem Neustart zählt twguard die Fehlerzeilen im Journal, verglichen mit ebenso langer Zeit davor
+CHECK_AFTER = 60
+# Auffällig: mindestens so viele Fehlerzeilen danach und mehr als ERROR_FACTOR-mal so viele wie davor
+ERROR_MIN = 3
+ERROR_FACTOR = 3
+JOURNAL_TIMEOUT = 30
 BOT_SERVICE = "twguard-bot"
 # So viel älter als der letzte Start des Dienstes muss ein Prozess sein, um als übrig geblieben zu gelten (µs)
 SURVIVOR_MARGIN = 2_000_000
@@ -189,3 +195,39 @@ def young(names: list[str], seconds: float = SETTLE_SECONDS) -> list[str] | None
     # systemd zählt wie time.monotonic() in CLOCK_MONOTONIC, aber in Mikrosekunden
     now = time.monotonic() * 1_000_000
     return [name for name, value in zip(names, values) if now - int(value) < seconds * 1_000_000]
+
+
+def split_first(names: list[str], patterns: list[str]) -> tuple[list[str], list[str]]:
+    """Erste Stufe (`[services] first`) und den Rest; der Bot gehört immer zum Rest (er startet zuletzt)."""
+    first = [name for name in names if name != BOT_SERVICE and any(fnmatchcase(name, p) for p in patterns)]
+    return first, [name for name in names if name not in first]
+
+
+def journal_errors(name: str, since: float, until: float) -> list[str] | None:
+    """Journalzeilen des Dienstes mit Priorität err oder schlimmer; `None`, wenn das Journal keine Auskunft gibt."""
+    unit = name if "." in name else f"{name}.service"
+    try:
+        p = subprocess.run(["journalctl", "-u", unit, "-p", "err", "--since", f"@{since:.0f}",
+                            "--until", f"@{until:.0f}", "-o", "cat", "-q", "--no-pager"],
+                           capture_output=True, text=True, timeout=JOURNAL_TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if p.returncode:
+        return None
+    return [line for line in p.stdout.splitlines() if line.strip()]
+
+
+def error_burst(name: str, started: float, now: float) -> dict | None:
+    """Fehlerzeilen seit dem Neustart gegen ebenso lange Zeit davor; `None` ohne Auskunft, leer wenn unauffällig.
+
+    Ohne Bedeutung der Meldungen: Ein Dienst, der nach dem Neustart deutlich mehr Fehler schreibt als vorher,
+    läuft zwar laut systemd, arbeitet aber nicht (Fund: Dovecot ohne Datenbankverbindung, 66 gegen 0).
+    """
+    span = max(now - started, 1)
+    after = journal_errors(name, started, now)
+    before = journal_errors(name, started - span, started)
+    if after is None or before is None:
+        return None
+    if len(after) < ERROR_MIN or len(after) <= ERROR_FACTOR * len(before):
+        return {}
+    return {"after": len(after), "before": len(before), "seconds": round(span), "lines": after[-3:]}

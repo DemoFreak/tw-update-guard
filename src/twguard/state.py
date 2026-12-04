@@ -89,8 +89,15 @@ class State:
     restart_services: list = field(default_factory=list)
     # Dienst → Prozesse, die alte Dateien halten, obwohl ein Neustart des Dienstes nichts bewirkt (restarts.note)
     lingering: dict = field(default_factory=dict)
-    # Laufender Neustart {"at", "services", "errors", "overdue"}; überlebt den Neustart des Bots
+    # Laufender Neustart {"at", "services", "errors", "overdue", "later", "report", "loud", "started"}; überlebt
+    # den Neustart des Bots. "later": zweite Stufe (nach `[services] first`), "report"/"loud": Ergebnis der ersten,
+    # "started": Dienst → Zeitpunkt des Neustarts für die Fehlerprüfung
     restart_request: dict = field(default_factory=dict)
+    # Fehlerprüfung im Journal nach einem Neustart {"due", "services": {Dienst: Zeitpunkt}} (restarts.error_burst)
+    restart_watch: dict = field(default_factory=dict)
+    # Dienste, die nach dem Neustart auffällig viele Fehler schreiben: Dienst → {"after", "before", "seconds", "at"};
+    # Hinweis mit Knopf zum erneuten Neustart, bis neu gestartet, nach einem Tag oder nach dem Boot
+    restart_suspects: dict = field(default_factory=dict)
     # Ereignisse, die noch zugestellt werden müssen, je {"id", "chat_id", "message_id", "at", "text", "loud"}
     # (panel.event). chat_id und message_id (None) nur, damit eine zurückgerollte Version 0.9 sie zustellt
     outbox: list = field(default_factory=list)

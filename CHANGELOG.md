@@ -4,6 +4,17 @@ Published versions of tw-update-guard. Versions in between were development step
 published version. **Upgrade** notes name what you may have to change by hand; `twguard config-diff` shows which
 values in your `config.toml` differ from the defaults.
 
+## 0.10.14 – 2026-12-04
+
+- **Check after restarting services.** One minute after a restart twguard counts each service's error lines in
+  the journal and compares them with the same time before. A service that logs noticeably more new errors is
+  reported with sound and the last lines, and offered for another restart: systemd said it runs, but it does not
+  work (seen: a mail server that came up before its database and stayed without a database connection)
+- “Restart all” restarts databases and caches first (`[services] first`), the other services once these run
+  steadily
+
+**Upgrade:** none; `[services] first` has a default.
+
 ## 0.10.13 – 2026-11-21
 
 - Many packages with the same reason for approval now make one line with the count and the first names, e.g.

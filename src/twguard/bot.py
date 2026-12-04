@@ -40,6 +40,8 @@ EVENT_HOLD = 300
 VIEW_MAX = 900
 # So lange gilt die Rückfrage nach „Freigeben“ bzw. „Diesmal einspielen“
 CONFIRM_SECONDS = 60
+# So lange bleibt der Hinweis auf einen Dienst stehen, der nach dem Neustart Fehler schreibt
+SUSPECT_MAX = 24 * 3600
 # Nach so langer Zeit sendet der Bot seine Tastatur-Nachricht still neu und löscht die alte. Telegram-Clients
 # verlieren eine ältere feste Tastatur in Gruppen mit mehreren Bots (beobachtet erst auf dem Desktop, dann auch auf
 # dem Telefon, obwohl die Nachricht noch stand); eine junge Nachricht lässt sich zudem immer löschen (< 48 h)
@@ -210,6 +212,7 @@ class Bot:
         while True:
             self.handle_batch(self.fetch())
             self.watch_restart()
+            self.check_restart_errors()
             if time.time() - self.last_tick >= TICK_SECONDS:
                 self.tick()
             self.pump()
@@ -285,6 +288,8 @@ class Bot:
             st.resolve(kind)
         st.restart_services = []
         st.lingering = {}
+        st.restart_watch = {}
+        st.restart_suspects = {}
         st.unverified = ["reboot", "services"]
         st.reboot_planning = {}
         busy.note_shutdown(st, busy.Shutdown("none"))
@@ -292,7 +297,8 @@ class Bot:
             request, st.restart_request = st.restart_request, {}
             panel.event(st, panel.line(self.cfg.hostname, "⚠️", tr(
                 "Der Neustart von {services} wurde durch den Neustart des Servers unterbrochen; "
-                "das Ergebnis ist unbekannt.", services=escape(", ".join(request.get("services", []))))), loud=True)
+                "das Ergebnis ist unbekannt.", services=escape(", ".join([*request.get("services", []),
+                                                                          *request.get("later", [])])))), loud=True)
         if st.reboot_requested_at:
             st.reboot_requested_at = 0.0
             panel.event(st, tr("🟢 <b>{host}</b> ist wieder da (Kernel {kernel}).", host=self.host,
@@ -665,11 +671,58 @@ class Bot:
         unconfirmed = [name for name in unconfirmed if name not in unsettled]
         current = {name: s for name, s in current.items() if name not in unsettled and name not in unconfirmed}
         text, loud = self.restart_result(current, found, errors, unsettled, unconfirmed)
+        now = time.time()
+        renewed = {name: request["at"] for name, s in current.items() if s == "active"}
+        later = request.get("later") or []
         with state.locked(self.cfg.state_dir) as st:
-            st.restart_request = {}
-            if found is not None:
-                restarts.note(st, found, self.cfg.services.exclude)
-            panel.event(st, text, loud=loud)
+            report = [*st.restart_request.get("report", []), *([text] if text else [])]
+            loud = loud or bool(st.restart_request.get("loud"))
+            started = {**st.restart_request.get("started", {}), **renewed}
+            if later:
+                # Erste Stufe fertig: jetzt die übrigen; das Ergebnis kommt am Ende zusammen
+                st.restart_request = {"at": now, "services": later, "later": [], "report": report, "loud": loud,
+                                      "started": started}
+            else:
+                st.restart_request = {}
+                if found is not None:
+                    restarts.note(st, found, self.cfg.services.exclude)
+                panel.event(st, "\n".join(report), loud=loud)
+                if started:
+                    # Läuft laut systemd heißt nicht, dass er arbeitet: nach einer Weile ins Journal sehen
+                    st.restart_watch = {"due": max(started.values()) + restarts.CHECK_AFTER, "services": started}
+        if later:
+            self._start_restarts(later)
+        self.pump()
+
+    def check_restart_errors(self, now: float | None = None) -> None:
+        """Nach einem Neustart: Dienste, die auffällig viele Fehler ins Journal schreiben, melden und zum erneuten
+        Neustart anbieten. Kein automatischer Nachstart."""
+        now = now or time.time()
+        with state.locked(self.cfg.state_dir) as st:
+            watch = dict(st.restart_watch)
+            # Ein Hinweis veraltet: nach einem Tag ist der Neustart nicht mehr die naheliegende Ursache
+            st.restart_suspects = {name: s for name, s in st.restart_suspects.items()
+                                   if now - s.get("at", now) < SUSPECT_MAX}
+        if not watch or now < watch.get("due", 0):
+            return
+        found = {}
+        for name, started in watch.get("services", {}).items():
+            burst = restarts.error_burst(name, started, now)
+            if burst:
+                found[name] = burst
+        with state.locked(self.cfg.state_dir) as st:
+            st.restart_watch = {}
+            if not found:
+                return
+            lines = []
+            for name, burst in found.items():
+                st.restart_suspects[name] = {key: burst[key] for key in ("after", "before", "seconds")} | {"at": now}
+                lines.append(panel.line(self.cfg.hostname, "⚠️", tr(
+                    "{service} schreibt seit dem Neustart Fehler ({after} in {seconds} s, davor {before}). Läuft "
+                    "laut systemd, arbeitet aber vermutlich nicht richtig:", service=escape(name), after=burst["after"],
+                    seconds=burst["seconds"], before=burst["before"])))
+                lines.append(f"<pre>{escape(clip(chr(10).join(burst['lines']), 600))}</pre>")
+            panel.event(st, "\n".join(lines), loud=True)
         self.pump()
 
     def _settling(self) -> bool:
@@ -1287,6 +1340,7 @@ class Bot:
             return
         with state.locked(self.cfg.state_dir) as st:
             listed = list(st.restart_services)
+            suspects = set(st.restart_suspects)
         found = restarts.survey()
         if found is None:
             self._answer(cq, tr("zypper ps gab keine Auskunft, nichts neu gestartet."), alert=True)
@@ -1294,7 +1348,8 @@ class Bot:
         if arg.startswith("*:"):
             names = listed if arg == f"*:{restarts.digest(listed)}" and set(listed) <= set(found.services) else []
         else:
-            names = [arg] if arg in listed and arg in found.services else []
+            # Ein Dienst, der nach dem Neustart Fehler schreibt, steht nicht mehr in zypper ps
+            names = [arg] if arg in listed and arg in found.services or arg in suspects else []
         if not names:
             # Die Liste hat sich geändert: nichts neu starten, die Zustandsnachricht zeigt die jetzige
             self._answer(cq, tr("Die Liste hat sich geändert, nichts neu gestartet."), alert=True)
@@ -1307,15 +1362,25 @@ class Bot:
         with state.locked(self.cfg.state_dir) as st:
             refused = busy.refusal("restart", st)
             if not refused:
-                st.restart_request = {"at": time.time(), "services": names}
-                st.resolve("services")
-                st.restart_services = []
+                # Datenbanken u. Ä. zuerst, der Rest, wenn sie stabil laufen (watch_restart)
+                stage, later = restarts.split_first(names, self.cfg.services.first)
+                if not stage or not later:
+                    stage, later = names, []
+                st.restart_request = {"at": time.time(), "services": stage, "later": later}
+                for name in names:
+                    st.restart_suspects.pop(name, None)
+                if not set(names) <= suspects:
+                    st.resolve("services")
+                    st.restart_services = []
         if refused:
             self._answer(cq, plain(refused), alert=True)
             return
         # Erst alles anzeigen und festhalten: Ist der Bot selbst dabei, wird er gleich beendet
         self._answer(cq, tr("Neustart läuft …"))
         self.pump()
+        self._start_restarts(stage)
+
+    def _start_restarts(self, names: list[str]) -> None:
         # Abgewiesene merken, bevor sich der Bot selbst einreiht: Das kann ihn sofort beenden
         self._note_restart_errors(restarts.start([n for n in names if n != restarts.BOT_SERVICE]))
         if restarts.BOT_SERVICE in names:

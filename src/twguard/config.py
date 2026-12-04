@@ -51,6 +51,10 @@ class Services:
     exclude: list[str] = field(default_factory=lambda: [
         "dbus*", "systemd-*", "user@*", "getty@*", "serial-getty@*", "display-manager*",
         "NetworkManager*", "wicked*", "network*", "auditd"])
+    # Diese Dienste starten bei „Alle“ zuerst neu; die übrigen erst, wenn sie stabil laufen. Dienste, die eine
+    # Datenbank nutzen, ohne systemd das mit After= zu sagen, finden sie so beim Start vor (Muster)
+    first: list[str] = field(default_factory=lambda: [
+        "mariadb*", "mysql*", "postgresql*", "redis*", "memcached*"])
 
 
 MODES = ("observe", "auto")
