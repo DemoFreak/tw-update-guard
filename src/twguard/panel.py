@@ -171,9 +171,11 @@ def _hint_lines(cfg: Config, st: State, configured_mode: str) -> list[str]:
         lines.append("❔ " + tr("Seit dem Boot noch nicht abgefragt: {what} (zypper gibt noch keine Auskunft)",
                                what=", ".join(UNVERIFIED[k]() for k in st.unverified if k in UNVERIFIED)))
     lines += [lingering_line(name, procs) for name, procs in st.lingering.items()]
-    lines += ["⚠️ " + tr("{service} schreibt seit dem Neustart Fehler ({after} in {seconds} s, davor {before})",
-                         service=escape(name), after=s.get("after", 0), seconds=s.get("seconds", 0),
-                         before=s.get("before", 0)) for name, s in st.restart_suspects.items()]
+    lines += [("🔴 " + tr("{service} läuft nach dem Neustart nicht ({state})", service=escape(name),
+                          state=escape(s["state"]))) if s.get("state") else
+              ("⚠️ " + tr("{service} schreibt seit dem Neustart Fehler ({after} in {seconds} s, davor {before})",
+                          service=escape(name), after=s.get("after", 0), seconds=s.get("seconds", 0),
+                          before=s.get("before", 0))) for name, s in st.restart_suspects.items()]
     if cfg.mode != configured_mode:
         lines.append("⚙️ " + tr("Modus {mode} bis zum nächsten Neustart des Bots, in der Konfiguration {configured}.",
                                mode=mode_value(cfg.mode), configured=mode_value(configured_mode)))

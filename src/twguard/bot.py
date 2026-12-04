@@ -364,6 +364,7 @@ class Bot:
         for message in due:
             messages.delete(self.tg, message)
         self.maybe_briefing(now)
+        self.clear_recovered(now)
         self.refresh_keyboard(now)
         self.retry_stale()
         self.migrate_legacy()
@@ -685,6 +686,11 @@ class Bot:
         renewed = {name: request["at"] for name, s in current.items() if s == "active"}
         later = request.get("later") or []
         with state.locked(self.cfg.state_dir) as st:
+            # Nicht aktiv nach dem Neustart: Hinweis mit „Log-Details“ und „erneut neu starten“, wie bei Fehlern im
+            # Journal (Fund auf einem Server: apache gescheitert, ohne Knopf zu den Details)
+            for name, s in current.items():
+                if s != "active":
+                    st.restart_suspects[name] = {"state": s, "at": now}
             report = [*st.restart_request.get("report", []), *([text] if text else [])]
             loud = loud or bool(st.restart_request.get("loud"))
             started = {**st.restart_request.get("started", {}), **renewed}
@@ -705,6 +711,20 @@ class Bot:
         if later:
             self._start_restarts(later)
         self.pump()
+
+    def clear_recovered(self, now: float) -> None:
+        """Hinweis auf einen nach dem Neustart nicht aktiven Dienst entfernen, sobald er wieder läuft (z. B. von Hand
+        repariert)."""
+        with state.locked(self.cfg.state_dir) as st:
+            failed = [name for name, s in st.restart_suspects.items() if s.get("state")]
+        if not failed:
+            return
+        running = [name for name, s in restarts.states(failed).items() if s == "active"]
+        if running:
+            with state.locked(self.cfg.state_dir) as st:
+                for name in running:
+                    st.restart_suspects.pop(name, None)
+            self.pump()
 
     def check_restart_errors(self, now: float | None = None) -> None:
         """Nach einem Neustart: Dienste, die auffällig viele Fehler ins Journal schreiben, melden und zum erneuten

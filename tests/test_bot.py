@@ -1322,6 +1322,15 @@ class BotTest(unittest.TestCase):
         start.assert_called_once_with(["sshd"])
         self.assertIn("Dienste werden neu gestartet: sshd", self.shown()[0])
 
+    def test_specific_services_button_hidden_while_restarting(self):
+        # Fund vom 2026-12-04: „Einzeln neu starten …“ blieb nach „Alle“ stehen
+        self.offer("postfix", "sshd")
+        self.bot.pump()
+        with mock.patch.object(restarts, "start", return_value={}):
+            self.press(self.all_button("postfix", "sshd"), message_id=self.panel_id())
+        data = actions(self.shown()[1])
+        self.assertFalse([a for a in data if a.startswith("restart:") or a == "services"])
+
     def test_single_service_keeps_its_own_button(self):
         self.offer("sshd")
         self.bot.pump()
@@ -1720,6 +1729,26 @@ class BotTest(unittest.TestCase):
             self.press("restart:dovecot", message_id=self.panel_id())
         start.assert_called_once_with(["dovecot"])
         self.assertEqual(self.st().restart_suspects, {})
+
+    def test_service_not_running_after_restart_gets_log_details(self):
+        # Fund vom 2026-12-04: apache nach dem Neustart gescheitert, aber kein Knopf zu den Details
+        self.offer("apache2", "postfix")
+        self.bot.pump()
+        with mock.patch.object(restarts, "start", return_value={}):
+            self.press(self.all_button("apache2", "postfix"), message_id=self.panel_id())
+        self.found.return_value = []
+        with mock.patch.object(restarts, "pending", return_value=[]), \
+                mock.patch.object(restarts, "states", return_value={"apache2": "failed", "postfix": "active"}):
+            self.bot.watch_restart()
+        text, buttons = self.shown()
+        self.assertIn("apache2 läuft nach dem Neustart nicht (failed)", text)
+        self.assertIn("unit:apache2", actions(buttons))
+        self.assertIn("restart:apache2", actions(buttons))
+        # Von Hand repariert: der Hinweis verschwindet beim nächsten Takt
+        with mock.patch.object(restarts, "states", return_value={"apache2": "active"}):
+            self.bot.clear_recovered(time.time())
+        self.assertEqual(self.st().restart_suspects, {})
+        self.assertNotIn("unit:apache2", actions(self.shown()[1]))
 
     def test_harmless_errors_hide_the_hint_without_restart(self):
         with state.locked(self.bot.cfg.state_dir) as st:

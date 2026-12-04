@@ -4,6 +4,14 @@ Published versions of tw-update-guard. Versions in between were development step
 published version. **Upgrade** notes name what you may have to change by hand; `twguard config-diff` shows which
 values in your `config.toml` differ from the defaults.
 
+## 0.10.18 – 2026-12-04
+
+- “Restart specific services …” is hidden while services restart, like the other restart buttons
+- A service that does not run after a restart gets a hint in the state message with “📋 Log details” and
+  “🔁 Restart again”; the hint goes away once the service runs again
+
+**Upgrade:** none.
+
 ## 0.10.17 – 2026-12-04
 
 - The buttons for single services are behind “🔧 Restart specific services …” (with “Back”); the state message

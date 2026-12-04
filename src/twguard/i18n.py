@@ -405,6 +405,7 @@ then write /start@botname in the group again and repeat twguard telegram-ids."""
     'Wartezeit nach Too Many Requests, noch {n} s': 'waiting after Too Many Requests, {n} s left',
     'Sendepause, noch {n} s': 'sending paused, {n} s left',
     '(danach: {services})': '(then: {services})',
+    '{service} läuft nach dem Neustart nicht ({state})': '{service} is not running after the restart ({state})',
     '🔧 Einzeln neu starten …': '🔧 Restart specific services …',
     'Dienste einzeln neu starten': 'restart specific services',
     'systemctl gab keine Auskunft.': 'systemctl gave no answer.',

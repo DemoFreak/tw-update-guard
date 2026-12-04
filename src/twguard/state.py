@@ -96,7 +96,8 @@ class State:
     restart_request: dict = field(default_factory=dict)
     # Fehlerprüfung im Journal nach einem Neustart {"due", "services": {Dienst: Zeitpunkt}} (restarts.error_burst)
     restart_watch: dict = field(default_factory=dict)
-    # Dienste, die nach dem Neustart auffällig viele Fehler schreiben: Dienst → {"after", "before", "seconds", "at"};
+    # Dienste, die nach dem Neustart auffällig viele Fehler schreiben (→ {"after", "before", "seconds", "at"}) oder nicht
+    # laufen (→ {"state", "at"}), je mit "status" nach „Log-Details“;
     # Hinweis mit Knopf zum erneuten Neustart, bis neu gestartet, nach einem Tag oder nach dem Boot
     restart_suspects: dict = field(default_factory=dict)
     # Ereignisse, die noch zugestellt werden müssen, je {"id", "chat_id", "message_id", "at", "text", "loud"}
