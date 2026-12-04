@@ -4,6 +4,22 @@ Published versions of tw-update-guard. Versions in between were development step
 published version. **Upgrade** notes name what you may have to change by hand; `twguard config-diff` shows which
 values in your `config.toml` differ from the defaults.
 
+## 0.10.16 – 2026-12-04
+
+- During a sending pause after a possibly delivered message, the state message is edited instead of left as it
+  was; a due reminder or the briefing still comes with sound after the pause
+- Service restarts: two restarts within a minute keep both error checks; “Restart again” works even when
+  `zypper ps` gives no answer; no duplicate button
+- “Restart all” restarts the services shown that `zypper ps` still lists; before, the whole press was refused
+  with “The list has changed” when package scripts had already restarted some of them after a large update
+- Wording: with `[services] first`, the second stage starts once the first has a result, also if it failed (as
+  0.10.14 behaves; the text said “once these run steadily”)
+- A service that logs errors after a restart no longer gets an extra message with the error lines; the hint in
+  the state message comes once with sound and has a button “📋 Log details” (`systemctl status` with the last lines,
+  then “✅ Harmless, hide the hint” or restart again)
+
+**Upgrade:** none.
+
 ## 0.10.15 – 2026-12-04
 
 - **Less movement in the chat.** After `/check` or “Check all” no extra event “Check finished, no updates” or

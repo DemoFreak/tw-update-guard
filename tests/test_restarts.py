@@ -297,3 +297,14 @@ class ErrorBurstTest(unittest.TestCase):
         first, rest = restarts.split_first(["dovecot", "mariadb", "redis@cache", "twguard-bot"],
                                            Services().first)
         self.assertEqual((first, rest), (["mariadb", "redis@cache"], ["dovecot", "twguard-bot"]))
+
+
+class UnitStatusTest(unittest.TestCase):
+    def test_output_also_for_inactive_unit(self):
+        with mock.patch.object(restarts, "_systemctl", return_value=subprocess.CompletedProcess([], 3, "● nmb.service\n", "")) as run:
+            self.assertEqual(restarts.unit_status("nmb"), "● nmb.service")
+        self.assertEqual(run.call_args.args, ("status", "--no-pager", "--lines=20", "--", "nmb"))
+
+    def test_no_answer(self):
+        with mock.patch.object(restarts, "_systemctl", side_effect=subprocess.TimeoutExpired("systemctl", 60)):
+            self.assertEqual(restarts.unit_status("nmb"), "")

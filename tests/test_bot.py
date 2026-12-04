@@ -705,6 +705,23 @@ class BotTest(unittest.TestCase):
         self.assertEqual(self.tg.calls.count("sendMessage"), attempts)
         self.assertEqual(self.panel_id(), first)
 
+    def test_send_pause_edits_instead_of_waiting_when_reminder_due(self):
+        # R7: In der Sendepause zeigte die Zustandsnachricht bis zu 30 min einen alten Stand, sobald eine
+        # Erinnerung fällig war; jetzt wird sie bearbeitet, die Erinnerung bleibt fällig
+        self.bot.pump()
+        first = self.panel_id()
+        self.tg.send_paused_until = time.time() + 600
+        with state.locked(self.bot.cfg.state_dir) as st:
+            st.open_issue("reboot", "Kernel", now=time.time() - 100 * 3600)
+        self.bot.pump()
+        self.assertIn("Neustart ausstehend", self.tg.current[first][0])
+        self.assertEqual(self.st().issues["reboot"].notify_count, 0)
+        # Nach der Pause kommt die Erinnerung mit Ton
+        self.tg.send_paused_until = 0.0
+        self.bot.pump()
+        self.assertFalse(self.tg.silent[-1])
+        self.assertEqual(self.st().issues["reboot"].notify_count, 1)
+
     def test_send_pause_keeps_editing_but_holds_events(self):
         self.bot.pump()
         first = self.panel_id()
@@ -1553,6 +1570,17 @@ class BotTest(unittest.TestCase):
             self.press(self.all_button("postfix", "sshd"))
         start.assert_called_once_with(["postfix", "sshd"])
 
+    def test_all_restarts_what_still_needs_it_after_scripts_restarted_some(self):
+        # Fund vom 2026-12-04: Nach einem großen Update hatten Paketskripte Dienste schon neu gestartet; „Alle“ wies
+        # den ganzen Druck mit „Liste geändert“ ab, kurz danach ging es
+        self.offer("postfix", "sshd", "cron")
+        self.bot.pump()
+        self.found.return_value = ["postfix", "cron"]
+        with mock.patch.object(restarts, "start", return_value={}) as start:
+            self.press(self.all_button("postfix", "sshd", "cron"), message_id=self.panel_id())
+        start.assert_called_once_with(["postfix", "cron"])
+        self.assertIn("1 Dienst braucht keinen mehr", self.tg.answered[-1])
+
     def test_old_all_button_does_not_cover_later_service(self):
         self.offer("postfix", "sshd")
         self.bot.pump()
@@ -1648,22 +1676,48 @@ class BotTest(unittest.TestCase):
             st.restart_watch = {"due": time.time() + due_in, "services": services or {"dovecot": time.time() - 70}}
 
     def test_service_writing_errors_after_restart_is_reported_and_offered(self):
+        self.bot.pump()
         self.watch()
+        sent = len(self.tg.sent)
         burst = {"after": 66, "before": 0, "seconds": 70, "lines": ["auth-worker: Error: sql: Not connected"]}
-        with mock.patch.object(restarts, "error_burst", return_value=burst):
+        with mock.patch.object(restarts, "error_burst", return_value=burst), \
+                self.assertLogs("twguard.bot", "WARNING") as logs:
             self.bot.check_restart_errors()
+        self.assertIn("Not connected", logs.output[0])
         self.assertEqual(self.st().restart_watch, {})
-        self.assertIn("dovecot schreibt seit dem Neustart Fehler (66 in 70 s, davor 0)", self.tg.sent[-2])
-        self.assertIn("Not connected", self.tg.sent[-2])
-        self.assertFalse(self.tg.silent[-2])  # mit Ton
+        # Keine eigene Meldung (Hannes: doppelt und übersehen), sondern die Zustandsnachricht einmal mit Ton
+        self.assertEqual(len(self.tg.sent), sent + 1)
+        self.assertFalse(self.tg.silent[-1])
         text, buttons = self.shown()
-        self.assertIn("dovecot schreibt seit dem Neustart Fehler", text)
-        self.assertIn("restart:dovecot", actions(buttons))
-        # Der Knopf startet ihn erneut neu, auch ohne Eintrag in zypper ps; der Hinweis verschwindet
+        self.assertIn("dovecot schreibt seit dem Neustart Fehler (66 in 70 s, davor 0)", text)
+        self.assertEqual(buttons[0], [("🔁 dovecot erneut neu starten", "restart:dovecot"),
+                                      ("📋 Log-Details dovecot", "unit:dovecot")])
+        # Log-Details: systemctl status in der Zustandsnachricht, mit „unkritisch“ und „Zurück“
+        with mock.patch.object(restarts, "unit_status", return_value="● dovecot.service\nauth-worker: Error"):
+            self.press("unit:dovecot", message_id=self.panel_id())
+        text, buttons = self.shown()
+        self.assertIn("auth-worker: Error", text)
+        self.assertIn("quiet:dovecot", actions(buttons))
+        self.assertIn("back", actions(buttons))
+        # „Erneut neu starten“ geht weiterhin, auch ohne Eintrag in zypper ps
         with mock.patch.object(restarts, "start", return_value={}) as start:
-            self.press("restart:dovecot")
+            self.press("restart:dovecot", message_id=self.panel_id())
         start.assert_called_once_with(["dovecot"])
         self.assertEqual(self.st().restart_suspects, {})
+
+    def test_harmless_errors_hide_the_hint_without_restart(self):
+        with state.locked(self.bot.cfg.state_dir) as st:
+            st.restart_suspects = {"nmb": {"after": 9, "before": 0, "seconds": 60, "at": time.time()}}
+        self.bot.pump()
+        with mock.patch.object(restarts, "unit_status", return_value="● nmb.service"):
+            self.press("unit:nmb", message_id=self.panel_id())
+        with mock.patch.object(restarts, "start") as start, self.assertLogs("twguard.bot", "INFO"):
+            self.press("quiet:nmb", message_id=self.panel_id())
+        start.assert_not_called()
+        self.assertEqual(self.st().restart_suspects, {})
+        text, buttons = self.shown()
+        self.assertNotIn("nmb", text)
+        self.assertNotIn("unit:nmb", actions(buttons))
 
     def test_quiet_service_or_unknown_journal_reports_nothing(self):
         for burst in ({}, None):
@@ -1681,6 +1735,30 @@ class BotTest(unittest.TestCase):
             self.bot.check_restart_errors()
         burst.assert_not_called()
         self.assertTrue(self.st().restart_watch)
+
+    def test_error_checks_of_two_restarts_are_merged(self):
+        # R8: Ein zweiter Neustart innerhalb der Minute ersetzte die ausstehende Fehlerprüfung des ersten
+        self.watch(dovecot=time.time() - 30)
+        with state.locked(self.bot.cfg.state_dir) as st:
+            st.restart_request = {"at": time.time(), "services": ["postfix"], "later": []}
+        self.found.return_value = []
+        self.finish_stage()
+        self.assertEqual(set(self.st().restart_watch["services"]), {"dovecot", "postfix"})
+
+    def test_suspect_restart_works_without_zypper_and_has_one_button(self):
+        with state.locked(self.bot.cfg.state_dir) as st:
+            st.restart_suspects = {"dovecot": {"after": 5, "before": 0, "seconds": 60, "at": time.time()}}
+        self.offer("dovecot")
+        self.bot.pump()
+        self.assertEqual(actions(self.shown()[1]).count("restart:dovecot"), 1)
+        self.found.return_value = None
+        with mock.patch.object(restarts, "start", return_value={}) as start:
+            self.press("restart:dovecot", message_id=self.panel_id())
+        start.assert_called_once_with(["dovecot"])
+
+    def test_late_restart_errors_create_no_request(self):
+        self.bot._note_restart_errors({"x": "maskiert"})
+        self.assertEqual(self.st().restart_request, {})
 
     def test_suspect_hint_expires_and_boot_clears(self):
         with state.locked(self.bot.cfg.state_dir) as st:

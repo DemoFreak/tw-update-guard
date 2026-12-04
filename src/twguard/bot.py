@@ -20,7 +20,7 @@ from pathlib import Path
 
 from . import COMMIT, busy, details, messages, ota, panel, restarts, state, zypper
 from .config import MODES, Config
-from .i18n import EN, LANGUAGES, current, set_language, tr
+from .i18n import EN, LANGUAGES, current, set_language, tr, trn
 from .notify import adopt_migration, clip, due_issues, fmt_age, lingering_line, issue_identity, minutes_of_day, mode_value, note_reminded, title
 from .telegram import Buttons, Telegram, TelegramError
 
@@ -398,7 +398,7 @@ class Bot:
     # --- Zustandsnachricht und Ereignisse ---------------------------------
 
     def pump(self, resend: bool = False, briefing: str = "", view: str | None = None,
-             now: float | None = None) -> bool:
+             now: float | None = None, alert: bool = False) -> bool:
         """Ereignisse zustellen und die Zustandsnachricht nachführen; Rückgabe: sie ist auf dem Stand.
 
         Der einzige Weg, auf dem Zustand nach Telegram geht. Bearbeitet wird lautlos; neu gesendet wird
@@ -422,7 +422,8 @@ class Bot:
             reminded = [(issue.kind, issue_identity(st, issue)) for issue in due]
             old = dict(st.messages.get(panel.TOPIC) or {})
             meta = dict(st.panel)
-            fresh = resend or bool(briefing) or bool(due) or not old
+            # `alert`: etwas Neues, das nur in der Zustandsnachricht steht (Fehler nach einem Dienst-Neustart)
+            fresh = resend or alert or bool(briefing) or bool(due) or not old
             if due:
                 view = ""  # Eine Erinnerung zeigt die Übersicht
             elif view is None:
@@ -434,9 +435,14 @@ class Bot:
             if view and not explicit and shown.overview != meta.get("overview"):
                 # Etwas hat sich geändert: zurück zur Übersicht, statt es hinter der Paketliste zu verstecken
                 view, shown = "", self._render(st, now, due, bool(briefing), "")
-            loud = bool(due) or bool(briefing) and bool(st.issues or not self.cfg.briefing.silent)
+            loud = alert or bool(due) or bool(briefing) and bool(st.issues or not self.cfg.briefing.silent)
             plan = state.pending_plan(st)
             fingerprint = plan.fingerprint if plan and plan.approvable else ""
+        if fresh and old and time.time() < self.tg.send_paused_until:
+            # Neue Nachricht gerade nicht möglich (womöglich zugestellte Sendung, F30): wenigstens die bestehende
+            # bearbeiten, damit sie nicht bis zu 30 min einen alten Stand zeigt (R7). Erinnerung und Briefing
+            # bleiben fällig und kommen nach der Pause mit Ton
+            fresh, reminded, briefing = False, [], ""
         if not fresh and shown.digest == meta.get("digest"):
             return True
         target = old if not fresh and messages.edit(self.tg, old, shown.text, shown.buttons) else None
@@ -692,8 +698,10 @@ class Bot:
                     restarts.note(st, found, self.cfg.services.exclude)
                 panel.event(st, "\n".join(report), loud=loud)
                 if started:
-                    # Läuft laut systemd heißt nicht, dass er arbeitet: nach einer Weile ins Journal sehen
-                    st.restart_watch = {"due": max(started.values()) + restarts.CHECK_AFTER, "services": started}
+                    # Läuft laut systemd heißt nicht, dass er arbeitet: nach einer Weile ins Journal sehen. Mit einer
+                    # noch ausstehenden Prüfung zusammenführen, sonst ginge sie verloren (R8)
+                    services = {**st.restart_watch.get("services", {}), **started}
+                    st.restart_watch = {"due": max(services.values()) + restarts.CHECK_AFTER, "services": services}
         if later:
             self._start_restarts(later)
         self.pump()
@@ -718,16 +726,13 @@ class Bot:
             st.restart_watch = {}
             if not found:
                 return
-            lines = []
             for name, burst in found.items():
                 st.restart_suspects[name] = {key: burst[key] for key in ("after", "before", "seconds")} | {"at": now}
-                lines.append(panel.line(self.cfg.hostname, "⚠️", tr(
-                    "{service} schreibt seit dem Neustart Fehler ({after} in {seconds} s, davor {before}). Läuft "
-                    "laut systemd, arbeitet aber vermutlich nicht richtig:", service=escape(name), after=burst["after"],
-                    seconds=burst["seconds"], before=burst["before"])))
-                lines.append(f"<pre>{escape(clip(chr(10).join(burst['lines']), 600))}</pre>")
-            panel.event(st, "\n".join(lines), loud=True)
-        self.pump()
+                log.warning(tr("%s schreibt seit dem Neustart Fehler (%d, davor %d): %s"), name, burst["after"],
+                            burst["before"], " | ".join(burst["lines"]))
+        # Kein eigenes Ereignis: Der Hinweis steht in der Zustandsnachricht, mit Knopf zu den Log-Details; sie kommt
+        # dafür einmal mit Ton neu (Hannes: die Meldung oben drüber war doppelt und wurde übersehen)
+        self.pump(alert=True)
 
     def _settling(self) -> bool:
         """Junge Dienste abwarten, auch nach RESTART_TIMEOUT (ein Auftrag kann spät enden).
@@ -1202,6 +1207,8 @@ class Bot:
             "restart": self.press_restart,
             "resolved": self.press_resolved,
             "dismiss": self.press_dismiss,
+            "unit": self.press_unit,
+            "quiet": self.press_quiet,
         }.get(action)
         if handler is None:
             self._answer(cq, tr("Unbekannte Schaltfläche."))
@@ -1343,11 +1350,15 @@ class Bot:
             listed = list(st.restart_services)
             suspects = set(st.restart_suspects)
         found = restarts.survey()
-        if found is None:
+        if found is None and arg not in suspects:
+            # Ein auffälliger Dienst braucht zypper ps nicht: Er wird wegen seiner Fehler neu gestartet (R8)
             self._answer(cq, tr("zypper ps gab keine Auskunft, nichts neu gestartet."), alert=True)
             return
+        found = found or restarts.Survey([], {})
         if arg.startswith("*:"):
-            names = listed if arg == f"*:{restarts.digest(listed)}" and set(listed) <= set(found.services) else []
+            # Nur der gezeigte Knopf gilt (Kennung der Liste); davon die, die zypper ps noch nennt. Nach einem großen
+            # Update starten Paketskripte manche Dienste selbst neu: deshalb nicht den ganzen Druck abweisen (D21)
+            names = [name for name in listed if name in found.services] if arg == f"*:{restarts.digest(listed)}" else []
         else:
             # Ein Dienst, der nach dem Neustart Fehler schreibt, steht nicht mehr in zypper ps
             names = [arg] if arg in listed and arg in found.services or arg in suspects else []
@@ -1377,7 +1388,10 @@ class Bot:
             self._answer(cq, plain(refused), alert=True)
             return
         # Erst alles anzeigen und festhalten: Ist der Bot selbst dabei, wird er gleich beendet
-        self._answer(cq, tr("Neustart läuft …"))
+        skipped = len(listed) - len(names) if arg.startswith("*:") else 0
+        self._answer(cq, tr("Neustart läuft …") if not skipped else trn(
+            "Neustart läuft … ({n} Dienst braucht keinen mehr)", "Neustart läuft … ({n} Dienste brauchen keinen mehr)",
+            skipped))
         self.pump()
         self._start_restarts(stage)
 
@@ -1390,6 +1404,8 @@ class Bot:
     def _note_restart_errors(self, errors: dict[str, str]) -> None:
         if errors:
             with state.locked(self.cfg.state_dir) as st:
+                if not st.restart_request:
+                    return  # kein Auftrag mehr (z. B. schon ausgewertet): kein Auftrag ohne Dienste anlegen (R8)
                 st.restart_request["errors"] = {**st.restart_request.get("errors", {}), **errors}
 
     def press_resolved(self, cq: dict, pressed: dict, kind: str) -> None:
@@ -1403,6 +1419,30 @@ class Bot:
                 panel.event(st, panel.line(self.cfg.hostname, "✅", tr("{title}: als behoben quittiert.",
                                                                        title=title(kind))))
         self.pump()
+
+    def press_unit(self, cq: dict, pressed: dict, name: str) -> None:
+        """`systemctl status` eines auffälligen Dienstes in der Zustandsnachricht zeigen."""
+        with state.locked(self.cfg.state_dir) as st:
+            known = name in st.restart_suspects
+        if not known:
+            self._answer(cq, tr("Kein Hinweis zu diesem Dienst mehr."))
+            self.pump(view="")
+            return
+        self._answer(cq)
+        output = restarts.unit_status(name)
+        with state.locked(self.cfg.state_dir) as st:
+            if name in st.restart_suspects:
+                st.restart_suspects[name]["status"] = output[-6000:]
+        self.pump(view=f"unit:{name}")
+
+    def press_quiet(self, cq: dict, pressed: dict, name: str) -> None:
+        """Hinweis auf Fehler nach dem Neustart als unkritisch ausblenden, ohne neu zu starten."""
+        with state.locked(self.cfg.state_dir) as st:
+            removed = st.restart_suspects.pop(name, None) is not None
+        if removed:
+            log.info(tr("Fehler von %s nach dem Neustart als unkritisch quittiert"), name)
+        self._answer(cq, tr("Hinweis ausgeblendet.") if removed else "")
+        self.pump(view="")
 
     def press_dismiss(self, cq: dict, pressed: dict, arg: str) -> None:
         """Update-Angebot verwerfen; auf einer älteren Nachricht (bis 0.9) diese entfernen."""

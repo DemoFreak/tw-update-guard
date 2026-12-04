@@ -231,3 +231,13 @@ def error_burst(name: str, started: float, now: float) -> dict | None:
     if len(after) < ERROR_MIN or len(after) <= ERROR_FACTOR * len(before):
         return {}
     return {"after": len(after), "before": len(before), "seconds": round(span), "lines": after[-3:]}
+
+
+def unit_status(name: str, lines: int = 20) -> str:
+    """Ausgabe von `systemctl status` mit den letzten Journalzeilen, zum Ansehen im Bot; leer ohne Auskunft."""
+    try:
+        p = _systemctl("status", "--no-pager", f"--lines={lines}", "--", name)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    # Exit 3 heißt nur „nicht aktiv“, die Ausgabe ist trotzdem da
+    return p.stdout.strip()

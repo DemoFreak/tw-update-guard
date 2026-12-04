@@ -204,8 +204,9 @@ def _buttons(st: State) -> Buttons:
         rows.append([(tr("🔁 Neu starten"), "reboot")])
     if "services" in st.issues and st.restart_services:
         rows += service_buttons(st.restart_services)
-    rows += [[(tr("🔁 {service} erneut neu starten", service=name), f"restart:{name}")] for name in st.restart_suspects
-             if len(f"restart:{name}".encode()) <= 64]
+    rows += [[(tr("🔁 {service} erneut neu starten", service=name), f"restart:{name}"), (tr("📋 Log-Details {service}", service=name), f"unit:{name}")]
+             for name in st.restart_suspects
+             if len(f"restart:{name}".encode()) <= 64 and name not in st.restart_services]  # sonst doppelt (R8)
     if "apply-failed" in st.issues:
         rows.append([(tr("✅ Behoben"), "resolved:apply-failed")])
     if st.update_offer:
@@ -274,6 +275,7 @@ def render(cfg: Config, st: State, now: float, configured_mode: str = "", kernel
         text, buttons = details_page(cfg.hostname, st, view.partition(":")[2])
         return Panel(f"{text}\n\n<i>{tr('Stand {when}', when=stamp(now))}</i>", buttons, _digest(text, buttons), overview)
     confirm = confirm_page(cfg.hostname, st, view.partition(":")[2]) if view.startswith("confirm:") else None
+    confirm = confirm or (unit_page(cfg.hostname, st, view.partition(":")[2]) if view.startswith("unit:") else None)
     if confirm:
         text, buttons = confirm
         return Panel(f"{text}\n\n<i>{tr('Stand {when}', when=stamp(now))}</i>", buttons, _digest(text, buttons), overview)
@@ -328,6 +330,22 @@ def confirm_page(host: str, st: State, fingerprint: str) -> tuple[str, Buttons] 
     lines = [f"❓ <b>{escape(host)}</b>: {question}", "", *_plan_lines(plan)]
     row = [(tr("✖️ Abbrechen"), "back"), (tr("✅ Ja, einspielen"), f"confirm:{fingerprint}")]
     return "\n".join(lines), [[button for button in row if busy.allowed(button[1], st)]]
+
+
+def unit_page(host: str, st: State, name: str) -> tuple[str, Buttons] | None:
+    """`systemctl status` eines Dienstes, der nach dem Neustart Fehler schreibt; None, wenn der Hinweis weg ist.
+
+    Die Ausgabe holt der Bot beim Druck und legt sie beim Hinweis ab (`render` fragt nichts ab).
+    """
+    suspect = st.restart_suspects.get(name)
+    if suspect is None:
+        return None
+    output = suspect.get("status") or tr("systemctl gab keine Auskunft.")
+    text = f"📋 <b>{escape(host)}</b> · {escape(name)}\n<pre>{clip_escaped(output, 3000)}</pre>"
+    rows = [[(tr("✅ Unkritisch, Hinweis ausblenden"), f"quiet:{name}")],
+            [(tr("🔁 {service} erneut neu starten", service=name), f"restart:{name}"), (tr("◀️ Zurück"), "back")]]
+    shown = ([button for button in row if busy.allowed(button[1], st)] for row in rows)
+    return text, [row for row in shown if row]
 
 
 def details_page(host: str, st: State, arg: str = "") -> tuple[str, Buttons]:

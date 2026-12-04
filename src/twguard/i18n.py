@@ -405,8 +405,15 @@ then write /start@botname in the group again and repeat twguard telegram-ids."""
     'Wartezeit nach Too Many Requests, noch {n} s': 'waiting after Too Many Requests, {n} s left',
     'Sendepause, noch {n} s': 'sending paused, {n} s left',
     '(danach: {services})': '(then: {services})',
-    '{service} schreibt seit dem Neustart Fehler ({after} in {seconds} s, davor {before}). Läuft laut systemd, arbeitet aber vermutlich nicht richtig:':
-        '{service} has been logging errors since the restart ({after} in {seconds} s, {before} before). systemd says it runs, but it probably does not work properly:',
+    'systemctl gab keine Auskunft.': 'systemctl gave no answer.',
+    '✅ Unkritisch, Hinweis ausblenden': '✅ Harmless, hide the hint',
+    'Kein Hinweis zu diesem Dienst mehr.': 'No hint about this service any more.',
+    'Fehler von %s nach dem Neustart als unkritisch quittiert': 'errors of %s after the restart marked as harmless',
+    'Hinweis ausgeblendet.': 'Hint hidden.',
+    '📋 Log-Details {service}': '📋 Log details {service}',
+    '%s schreibt seit dem Neustart Fehler (%d, davor %d): %s': '%s has been logging errors since the restart (%d, %d before): %s',
+    'Neustart läuft … ({n} Dienst braucht keinen mehr)': 'Restarting … ({n} service no longer needs it)',
+    'Neustart läuft … ({n} Dienste brauchen keinen mehr)': 'Restarting … ({n} services no longer need it)',
     '{service} schreibt seit dem Neustart Fehler ({after} in {seconds} s, davor {before})':
         '{service} has been logging errors since the restart ({after} in {seconds} s, {before} before)',
     '🔁 {service} erneut neu starten': '🔁 Restart {service} again',
