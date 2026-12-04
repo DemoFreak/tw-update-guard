@@ -4,6 +4,19 @@ Published versions of tw-update-guard. Versions in between were development step
 published version. **Upgrade** notes name what you may have to change by hand; `twguard config-diff` shows which
 values in your `config.toml` differ from the defaults.
 
+## 0.10.15 – 2026-12-04
+
+- **Less movement in the chat.** After `/check` or “Check all” no extra event “Check finished, no updates” or
+  “approval needed” (the state message shows both); no event “Reboot triggered/cancelled” (the button answer and
+  the line “scheduled” say it); answers to commands come silently
+- The morning briefing takes a reminder that is due at the same time instead of both coming with sound
+- Restarting a single service no longer reopens the services issue as new (which rang again right after)
+- twguard's own installing no longer counts as a package change from outside (no extra check afterwards); a failed
+  install drops the approval
+- Events of a running install wait up to 30 minutes and come together with the result
+
+**Upgrade:** none.
+
 ## 0.10.14 – 2026-12-04
 
 - **Check after restarting services.** One minute after a restart twguard counts each service's error lines in

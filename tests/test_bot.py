@@ -1385,10 +1385,13 @@ class BotTest(unittest.TestCase):
         with mock.patch.object(restarts, "start", return_value={}) as start:
             self.press("restart:sshd")
         start.assert_called_once_with(["sshd"])
-        self.assertIn("Dienste werden neu gestartet: sshd", self.shown()[0])
+        text, buttons = self.shown()
+        self.assertIn("Dienste werden neu gestartet: sshd", text)
         st = self.st()
         self.assertEqual(st.restart_request["services"], ["sshd"])
-        self.assertNotIn("services", st.issues)
+        # F38: Der Punkt bleibt bis zum Ergebnis (sonst neu und sofort fällig mit Ton), seine Knöpfe ruhen
+        self.assertIn("services", st.issues)
+        self.assertFalse([a for a in actions(buttons) if a.startswith("restart:")])
 
     def test_reboot_button_hidden_while_services_restart_then_back(self):
         # Beobachtung auf einem Server: Nach dem Dienst-Neustart war der Neustart-Knopf verschwunden.
@@ -1689,6 +1692,21 @@ class BotTest(unittest.TestCase):
         with state.locked(self.bot.cfg.state_dir) as st:
             self.bot.after_boot(st)
             self.assertEqual(st.restart_suspects, {})
+
+    def test_single_restart_does_not_ring_again_right_after(self):
+        # F38: Der Punkt „Dienste“ wurde beim Druck geschlossen und danach als neuer, sofort fälliger Punkt geöffnet
+        self.offer("postfix", "sshd")
+        self.bot.pump()  # erste Meldung des Punkts, mit Ton
+        before = len(self.tg.sent)
+        with mock.patch.object(restarts, "start", return_value={}):
+            self.press("restart:sshd")
+        self.found.return_value = ["postfix"]
+        self.finish_stage()
+        self.bot.pump()
+        after = list(zip(self.tg.sent, self.tg.silent))[before:]
+        self.assertTrue(after)
+        self.assertFalse(any("🔔" in text or not silent for text, silent in after))
+        self.assertEqual(self.st().restart_services, ["postfix"])
 
     def test_button_cannot_restart_foreign_service(self):
         self.offer("sshd")
@@ -1996,7 +2014,8 @@ class BotTest(unittest.TestCase):
             self.press("reboot")
         self.assertEqual(run.call_args.args[0][:3], ["shutdown", "-r", "+1"])
         self.assertEqual(self.tg.answered, ["Neustart in 1 Minute"])
-        self.assertIn("Neustart per Telegram ausgelöst (Neustart geplant um", self.tg.sent[-2])
+        # F41: kein eigenes Ereignis; Hinweis beim Knopf und die Zeile „geplant“ genügen
+        self.assertFalse(any("ausgelöst" in text for text in self.tg.sent))
         text, buttons = self.shown()
         self.assertIn("🔁 Neustart geplant um", text)
         self.assertNotIn("Neustart ausstehend", text)
@@ -2014,7 +2033,8 @@ class BotTest(unittest.TestCase):
         with mock.patch("subprocess.run", return_value=mock.Mock(returncode=0, stderr="")) as run:
             self.press("cancel")
         self.assertEqual(run.call_args.args[0], ["shutdown", "-c"])
-        self.assertIn("Neustart abgebrochen", self.tg.sent[-2])
+        self.assertIn("Neustart abgebrochen", self.tg.answered[-1])  # F41: Hinweis beim Knopf, kein Ereignis
+        self.assertFalse(any("abgebrochen" in text for text in self.tg.sent))
         actions_now = actions(self.shown()[1])
         self.assertIn("reboot", actions_now)
         self.assertNotIn("cancel", actions_now)
@@ -2393,15 +2413,32 @@ class BotTest(unittest.TestCase):
             self.bot.tick()
         start.assert_called_once()
 
+    def test_own_install_is_no_change_from_outside(self):
+        # F39: Während twguard einspielt, ändert es die rpm-Datenbank selbst; kein weiterer Prüflauf
+        self.open_manual()
+        with state.locked(self.bot.cfg.state_dir) as st:
+            st.rpmdb_mtime = 1.0
+            st.applying = state.holder()
+        with mock.patch.object(self.bot, "_rpmdb_mtime", return_value=2.0), \
+                mock.patch.object(self.bot, "check_reboot"), mock.patch.object(self.bot, "start_check") as start:
+            self.bot.tick()
+        start.assert_not_called()
+        self.assertEqual(self.st().rpmdb_mtime, 2.0)
+
+    def test_replies_are_silent(self):
+        # F42: Bei Befehlen an alle (Taste „Version“) klingelte es je Server
+        self.bot.handle(message("🏷️ Version"))
+        self.assertTrue(self.tg.silent[-1])
+
     def test_rpmdb_mtime_also_from_ndb(self):
         # Frische Tumbleweed-Installationen haben nur Packages.db (ndb), kein rpmdb.sqlite
         with tempfile.TemporaryDirectory() as tmp:
             ndb = Path(tmp, "Packages.db")
             ndb.write_text("")
             os.utime(ndb, (5.0, 5.0))
-            with mock.patch("twguard.bot.RPMDB_PATHS", (Path(tmp, "rpmdb.sqlite"), ndb)):
+            with mock.patch.object(zypper, "RPMDB_PATHS", (Path(tmp, "rpmdb.sqlite"), ndb)):
                 self.assertEqual(Bot._rpmdb_mtime(), 5.0)
-        self.assertIn(Path("/usr/lib/sysimage/rpm/Packages.db"), bot_module.RPMDB_PATHS)
+        self.assertIn(Path("/usr/lib/sysimage/rpm/Packages.db"), zypper.RPMDB_PATHS)
 
     # --- Umzug zur Supergruppe ---------------------------------------------
 

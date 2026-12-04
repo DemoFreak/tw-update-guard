@@ -310,3 +310,17 @@ def processes_needing_restart() -> list[Proc] | None:
             log.warning(tr("zypper ps: unerwartete Zeile: %s"), line)
             return None
     return procs
+
+
+# rpm-Datenbank: sqlite (ältere Installationen) oder ndb (frisches Tumbleweed), je an einem der beiden Orte
+RPMDB_PATHS = tuple(Path(d, f) for f in ("rpmdb.sqlite", "Packages.db") for d in ("/usr/lib/sysimage/rpm", "/var/lib/rpm"))
+
+
+def rpmdb_mtime() -> float:
+    """Letzte Änderung der rpm-Datenbank; 0, wenn keine gefunden."""
+    for path in RPMDB_PATHS:
+        try:
+            return path.stat().st_mtime
+        except FileNotFoundError:
+            continue
+    return 0.0

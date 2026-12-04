@@ -28,14 +28,13 @@ log = logging.getLogger(__name__)
 
 CHECK_UNIT = busy.CHECK_UNIT
 # Die rpm-Datenbank je nach Format: sqlite (ältere Installationen) oder ndb (Tumbleweed-Vorgabe, Packages.db)
-RPMDB_PATHS = tuple(Path(d, f) for f in ("rpmdb.sqlite", "Packages.db") for d in ("/usr/lib/sysimage/rpm", "/var/lib/rpm"))
 # Ältere Befehle (z. B. nach Ausfall oder Neustart) werden nicht nachgeholt
 MAX_COMMAND_AGE = 600
 TICK_SECONDS = 60
 REBOOT_CHECK_SECONDS = 1800
 # Ereignisse eines laufenden Vorgangs (Prüflauf, Dienst-Neustart) warten auf dessen Ende, höchstens so lange,
 # damit sie zusammen in einer Nachricht kommen
-EVENT_HOLD = 300
+EVENT_HOLD = 1800  # so lange wie ein Prüflauf höchstens laufen darf (zypper.CHECK_TIMEOUT), F40
 # So lange zeigt die Zustandsnachricht Details, danach wieder die Übersicht
 VIEW_MAX = 900
 # So lange gilt die Rückfrage nach „Freigeben“ bzw. „Diesmal einspielen“
@@ -215,6 +214,9 @@ class Bot:
             self.check_restart_errors()
             if time.time() - self.last_tick >= TICK_SECONDS:
                 self.tick()
+            # Vor jedem pump, nicht nur im Minutentakt: Endet die Ruhezeit zur Briefingzeit, kommen fällige
+            # Erinnerungen sonst erst allein mit Ton und das Briefing kurz danach noch einmal (F36)
+            self.maybe_briefing(time.time())
             self.pump()
 
     def fetch(self) -> list[dict]:
@@ -334,7 +336,9 @@ class Bot:
         mtime = self._rpmdb_mtime()
         freed = self.observe_system()
         with state.locked(self.cfg.state_dir) as st:
-            rpmdb_changed = bool(st.rpmdb_mtime) and mtime != st.rpmdb_mtime
+            # Während twguard selbst einspielt, ändert es die Datenbank; das ist keine Änderung von außen (F39)
+            own = state.alive(st.applying)
+            rpmdb_changed = bool(st.rpmdb_mtime) and mtime != st.rpmdb_mtime and not own
             st.rpmdb_mtime = mtime
             pending = state.pending_plan(st) is not None or "apply-failed" in st.issues
         if rpmdb_changed:
@@ -997,9 +1001,8 @@ class Bot:
                 st.reboot_planning = {}
             busy.note_shutdown(st, shutdown)
             if not p.returncode:
+                # Kein Ereignis: Hinweis beim Knopf und die Zeile „geplant“ in der Zustandsnachricht sagen es (F41)
                 st.reboot_requested_at = time.time()
-                panel.event(st, panel.line(self.cfg.hostname, "🔁", tr("Neustart per Telegram ausgelöst ({planned}).",
-                                                                       planned=escape(busy.planned_text(shutdown)))))
         if p.returncode:
             return tr("Neustart fehlgeschlagen: {error}", error=escape(p.stderr.strip()))
         return ""
@@ -1021,8 +1024,6 @@ class Bot:
             busy.note_shutdown(st, shutdown)
             if shutdown.state != "planned":
                 st.reboot_requested_at = 0.0
-            if not failed:
-                panel.event(st, panel.line(self.cfg.hostname, "✖️", tr("Neustart abgebrochen.")))
         if failed:
             return tr("Abbrechen fehlgeschlagen: {error}", error=escape(p.stderr.strip() or busy.planned_text(shutdown)))
         return ""
@@ -1103,11 +1104,11 @@ class Bot:
         self.pump()
         if language == configured:
             return Out(tr("🌐 <b>{host}</b>: Sprache {language}, wie in der Konfiguration.",
-                          host=self.host, language=language), topic="language")
+                          host=self.host, language=language), topic="language", ttl=LONG)
         return Out(tr("🌐 <b>{host}</b>: Sprache {language} bis zum nächsten Neustart des Bots. Die Konfiguration "
                       "enthält {configured}. Damit es dauerhaft gilt, in /etc/twguard/config.toml unter [general] "
                       "<code>language = \"{language}\"</code> eintragen.",
-                      host=self.host, language=language, configured=configured), topic="language")
+                      host=self.host, language=language, configured=configured), topic="language", ttl=LONG)
 
     def cmd_mode(self, args: list[str], addressed: bool = False) -> Out | None:
         """Modus zur Laufzeit ändern, nur gezielt; die Konfiguration bleibt unberührt, ein Neustart gilt wieder sie."""
@@ -1136,14 +1137,14 @@ class Bot:
         if mode == configured:
             return Out(tr("⚙️ <b>{host}</b>: Modus {mode}, wie in der Konfiguration.", host=self.host,
                           mode=mode_value(mode))
-                       + note, topic="mode")
+                       + note, topic="mode", ttl=LONG)
         text = tr("⚙️ <b>{host}</b>: Modus {mode} bis zum nächsten Neustart des Bots (auch durch /update oder "
                   "einen Reboot). Die Konfiguration enthält {configured}. Damit es dauerhaft gilt, in "
                   "/etc/twguard/config.toml unter [general] <code>mode = \"{value}\"</code> eintragen.",
                   host=self.host, mode=mode_value(mode), value=mode, configured=mode_value(configured))
         if mode == "auto":
             text += "\n" + tr("Routine-Updates spielt der nächste Prüflauf ein, sofort: /check")
-        return Out(text + note, topic="mode")
+        return Out(text + note, topic="mode", ttl=LONG)
 
     def cmd_help(self, args: list[str], addressed: bool = False) -> Out | None:
         # An alle antwortet nur der Bot mit help_full, sonst stünde die Liste mehrfach da;
@@ -1369,9 +1370,9 @@ class Bot:
                 st.restart_request = {"at": time.time(), "services": stage, "later": later}
                 for name in names:
                     st.restart_suspects.pop(name, None)
-                if not set(names) <= suspects:
-                    st.resolve("services")
-                    st.restart_services = []
+                # Der Punkt „Dienste“ bleibt bis zum Ergebnis (restarts.note): Schließen und neu Öffnen machte ihn
+                # zu einem neuen, sofort fälligen Punkt mit Ton (F38); seine Knöpfe blendet busy während des
+                # Neustarts aus
         if refused:
             self._answer(cq, plain(refused), alert=True)
             return
@@ -1460,10 +1461,11 @@ class Bot:
         try:
             with state.locked(self.cfg.state_dir) as st:
                 if out.topic:
-                    sent = messages.replace(self.tg, st, out.topic, out.text, out.buttons, chat_id=chat_id,
-                                            markup=out.markup)
+                    sent = messages.replace(self.tg, st, out.topic, out.text, out.buttons, silent=True,
+                                            chat_id=chat_id, markup=out.markup)
                 else:
-                    sent = self.tg.send(out.text, chat_id=chat_id, buttons=out.buttons, markup=out.markup)
+                    # Antworten still: Bei Befehlen an alle klingelte es sonst je Server (F42)
+                    sent = self.tg.send(out.text, chat_id=chat_id, silent=True, buttons=out.buttons, markup=out.markup)
                 if out.ttl:
                     messages.expire(st, sent, out.ttl)
         except TelegramError as e:
@@ -1497,9 +1499,4 @@ class Bot:
 
     @staticmethod
     def _rpmdb_mtime() -> float:
-        for path in RPMDB_PATHS:
-            try:
-                return path.stat().st_mtime
-            except FileNotFoundError:
-                continue
-        return 0.0
+        return zypper.rpmdb_mtime()

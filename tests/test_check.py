@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest import mock
 
 import testlang  # noqa: F401
-from twguard import check, panel, state
+from twguard import check, panel, state, zypper
 from twguard.config import Config
 from twguard.i18n import set_language
 from twguard.zypper import Plan, Solvable
@@ -533,12 +533,13 @@ class CheckTest(unittest.TestCase):
         check.run(self.cfg("observe"))
         self.apply.assert_not_called()
 
-    def test_requested_check_reports_nothing_to_do(self):
+    def test_requested_check_without_updates_sends_no_event(self):
+        # F37: „keine Updates“ zeigt die Zustandsnachricht (nichts offen, Prüfzeit); ein Ereignis verdoppelte das
         cfg = self.cfg("auto")
         self.dry_run.side_effect = lambda args: Plan(raw="<stream/>")
         self.request(cfg)
         check.run(cfg)
-        self.assertEqual(self.events(), ["🔄 <b>server1</b>: Prüfung fertig, keine Updates."])
+        self.assertEqual(self.events(), [])
 
     def test_nothing_to_do_keeps_open_items_operable(self):
         # Beobachtung auf einem Server: Das Prüfergebnis zeigte die offenen Punkte ohne den Neustart-Knopf
@@ -550,7 +551,7 @@ class CheckTest(unittest.TestCase):
             st.restart_services = ["postfix"]
         self.request(cfg)
         check.run(cfg)
-        self.assertNotIn("Neustart", self.events()[0])  # das Ereignis nennt nur das Ergebnis
+        self.assertEqual(self.events(), [])
         with state.locked(cfg.state_dir) as st:
             shown = panel.render(cfg, st, time.time())
         actions = [b[1] for row in shown.buttons for b in row]
@@ -565,13 +566,26 @@ class CheckTest(unittest.TestCase):
         self.request(cfg)
         check.run(cfg)
         self.apply.assert_not_called()
-        self.assertIn("Freigabe nötig", self.events()[0])
+        self.assertEqual(self.events(), [])  # F37: der Punkt steht in der Zustandsnachricht
         with state.locked(cfg.state_dir) as st:
             self.assertTrue(st.issues["manual"].approvable)
             shown = panel.render(cfg, st, time.time())
         self.assertTrue(shown.buttons[0][0][1].startswith("approve:"))
         # Der Umfang des Plans steht auch bei einer nötigen Freigabe in der Zustandsnachricht
         self.assertIn("1 Paket, Download 0 MB", shown.text)
+
+    def test_own_install_records_rpmdb_state_and_failed_install_drops_approval(self):
+        # F39: nach dem eigenen Einspielen kennt der Zustand die neue Änderungszeit; eine gescheiterte Freigabe
+        # gilt nicht weiter (sonst „Die vorige Freigabe ist verfallen“ beim nächsten Prüflauf)
+        cfg = self.cfg("auto")
+        with mock.patch.object(zypper, "rpmdb_mtime", return_value=42.0):
+            check.run(cfg)
+        self.apply.assert_called_once()
+        self.assertEqual(state.load(Path(self.tmp.name) / "state.json").rpmdb_mtime, 42.0)
+        with state.locked(cfg.state_dir) as st:
+            st.approved_fingerprint = "abc"
+        check._fail(cfg, "apply-failed", "zypper dup endete mit Exit-Code 8", False)
+        self.assertEqual(state.load(Path(self.tmp.name) / "state.json").approved_fingerprint, "")
 
     def test_expired_approval_is_reported(self):
         cfg = self.cfg("auto")

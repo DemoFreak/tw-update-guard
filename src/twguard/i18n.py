@@ -96,7 +96,6 @@ EN = {
     # Prüflauf
     "Repos lassen sich nicht auffrischen:": "Repositories cannot be refreshed:",
     "zypper dup --dry-run schlägt fehl:": "zypper dup --dry-run fails:",
-    "Prüfung fertig, keine Updates.": "Check finished, no updates.",
     "Die Freigabe galt einem älteren Stand und ist verfallen.": "The approval was for an older state and has expired.",
     "(Unterschied nicht darstellbar, siehe Journal)": "(difference cannot be shown, see the journal)",
     "zypper dup endete mit Exit-Code {rc}:\n{tail}": "zypper dup ended with exit code {rc}:\n{tail}",
@@ -397,7 +396,6 @@ then write /start@botname in the group again and repeat twguard telegram-ids."""
     'Kernel {kernel} seit {when}': 'kernel {kernel} since {when}',
     'Letzte Prüfung {when}': 'Last check {when}',
     'Neustart abgebrochen.': 'Reboot cancelled.',
-    'Neustart per Telegram ausgelöst ({planned}).': 'Reboot requested via Telegram ({planned}).',
     'Noch keine Prüfung': 'No check yet',
     'Paketverwaltung seit {minutes} min belegt durch {holder}, nichts eingespielt; der nächste Prüflauf versucht es erneut.':
         'Package management locked for {minutes} min by {holder}, nothing installed; the next check will try again.',

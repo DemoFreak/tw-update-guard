@@ -65,6 +65,9 @@ def _fail(cfg: Config, kind: str, detail: str, requested: bool) -> int:
     log.error("%s", detail)
     with state.locked(cfg.state_dir) as st:
         st.open_issue(kind, detail)
+        if kind == "apply-failed":
+            # Die Freigabe galt dem gescheiterten Versuch; der nächste Plan wird neu gemeldet, nicht als „verfallen“
+            st.approved_fingerprint = ""
         if requested:
             panel.event(st, panel.line(cfg.hostname, "❌", escape(detail.splitlines()[0])))
     return 1
@@ -166,6 +169,9 @@ def _release(cfg: Config, mine: dict) -> None:
     with state.locked(cfg.state_dir) as st:
         if mine and st.applying == mine:
             st.applying = {}
+            # Was das eigene Einspielen an der rpm-Datenbank geändert hat, soll der Bot nicht als Änderung von
+            # außen werten und einen weiteren Prüflauf anstoßen (F39)
+            st.rpmdb_mtime = zypper.rpmdb_mtime()
 
 
 def _run(cfg: Config, dry_run: bool, configured: str | None = None, requested: bool = False) -> int:
@@ -229,9 +235,8 @@ def _run(cfg: Config, dry_run: bool, configured: str | None = None, requested: b
         if not approved:
             st.approved_fingerprint = ""
         if plan.empty:
+            # Auch auf Anfrage kein Ereignis: Die Zustandsnachricht zeigt „nichts offen“ und die Prüfzeit (F37)
             st.resolve("manual")
-            if requested:
-                panel.event(st, panel.line(host, "🔄", tr("Prüfung fertig, keine Updates.")))
     if plan.empty:
         log.info(tr("nichts zu tun"))
         return 0
@@ -251,10 +256,12 @@ def _run(cfg: Config, dry_run: bool, configured: str | None = None, requested: b
                 # Ein anderer Plan ist ein neues Angebot: sofort melden, ein Aufschub galt dem alten
                 issue.last_notified = issue.snoozed_until = 0.0
                 issue.notify_count = issue.snooze_count = 0
-            if requested or expired:
+            # Auf Anfrage kein Ereignis: Der Punkt steht in der Zustandsnachricht, neu mit Ton (F37). Eine
+            # verfallene Freigabe sagt sie nicht, also nur dann
+            if expired:
                 panel.event(st, panel.line(host, "🔄", tr("Prüfung fertig: {summary}, Freigabe nötig.",
                                                           summary=escape(plan_summary(plan)))
-                                           + (" " + tr("Die vorige Freigabe ist verfallen.") if expired else "")))
+                                           + " " + tr("Die vorige Freigabe ist verfallen.")))
         return 0
 
     decision, mine = _reserve(cfg, configured or cfg.mode, approved)
