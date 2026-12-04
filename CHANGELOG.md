@@ -4,6 +4,13 @@ Published versions of tw-update-guard. Versions in between were development step
 published version. **Upgrade** notes name what you may have to change by hand; `twguard config-diff` shows which
 values in your `config.toml` differ from the defaults.
 
+## 0.10.17 – 2026-12-04
+
+- The buttons for single services are behind “🔧 Restart specific services …” (with “Back”); the state message
+  shows only “Restart all” and that button. A single service keeps its own button. Up to 30 service buttons
+
+**Upgrade:** none.
+
 ## 0.10.16 – 2026-12-04
 
 - During a sending pause after a possibly delivered message, the state message is edited instead of left as it

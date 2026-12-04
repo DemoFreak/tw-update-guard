@@ -1208,6 +1208,7 @@ class Bot:
             "resolved": self.press_resolved,
             "dismiss": self.press_dismiss,
             "unit": self.press_unit,
+            "services": self.press_services,
             "quiet": self.press_quiet,
         }.get(action)
         if handler is None:
@@ -1419,6 +1420,11 @@ class Bot:
                 panel.event(st, panel.line(self.cfg.hostname, "✅", tr("{title}: als behoben quittiert.",
                                                                        title=title(kind))))
         self.pump()
+
+    def press_services(self, cq: dict, pressed: dict, arg: str) -> None:
+        """Die Einzelknöpfe der Dienste in der Zustandsnachricht zeigen."""
+        self._answer(cq)
+        self.pump(view="services")
 
     def press_unit(self, cq: dict, pressed: dict, name: str) -> None:
         """`systemctl status` eines auffälligen Dienstes in der Zustandsnachricht zeigen."""

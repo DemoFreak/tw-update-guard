@@ -184,17 +184,21 @@ class ButtonsTest(unittest.TestCase):
     def test_single_service_has_no_all_button(self):
         self.assertEqual(self.data(["sshd"]), ["restart:sshd"])
 
-    def test_several_with_all(self):
-        self.assertEqual(self.data(["a", "b"]), ["restart:a", "restart:b", f"restart:*:{restarts.digest(['a', 'b'])}"])
+    def test_several_with_all_and_specific(self):
+        self.assertEqual(self.data(["a", "b"]), [f"restart:*:{restarts.digest(['a', 'b'])}", "services"])
+        self.assertEqual([b[1] for row in notify.single_service_buttons(["a", "b"]) for b in row],
+                         ["restart:a", "restart:b"])
 
     def test_too_long_name_only_through_all(self):
         self.assertEqual(self.data(["x" * 60]), [f"restart:*:{restarts.digest(['x' * 60])}"])
 
     def test_many_services_are_capped(self):
-        data = self.data([f"s{i}" for i in range(30)])
-        self.assertEqual(len(data), notify.MAX_SERVICE_BUTTONS + 1)
-        self.assertTrue(data[-1].startswith("restart:*:"))
-        self.assertLessEqual(len(data[-1]), notify.MAX_CALLBACK_BYTES)
+        names = [f"s{i}" for i in range(40)]
+        single = [b[1] for row in notify.single_service_buttons(names) for b in row]
+        self.assertEqual(len(single), notify.MAX_SERVICE_BUTTONS)
+        data = self.data(names)
+        self.assertTrue(data[0].startswith("restart:*:"))
+        self.assertLessEqual(len(data[0]), notify.MAX_CALLBACK_BYTES)
 
 
 class SystemctlTest(unittest.TestCase):

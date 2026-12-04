@@ -26,7 +26,8 @@ TITLES = {
 }
 # Das Aussehen ändert sich mit der Stufe, damit keine Gewöhnung an eine Form entsteht
 ICONS = ("ℹ️", "⚠️", "🔴", "🚨")
-MAX_SERVICE_BUTTONS = 12
+# Einzelknöpfe stehen in einer eigenen Ansicht („Einzeln neu starten …“); Telegram erlaubt bis 100 Knöpfe
+MAX_SERVICE_BUTTONS = 30
 # Grenze von Telegram für die Daten einer Schaltfläche
 MAX_CALLBACK_BYTES = 64
 
@@ -127,13 +128,24 @@ def format_reasons(reasons: list[str], limit: int = 15) -> str:
     return "\n".join(lines)
 
 
-def service_buttons(names: list[str]) -> Buttons:
-    """Je Dienst eine Schaltfläche, soweit Platz ist; mehrere zusammen mit „Alle“."""
+def single_service_buttons(names: list[str]) -> Buttons:
+    """Je Dienst eine Schaltfläche, soweit Platz ist, zwei je Zeile."""
     single = [(f"🔁 {name}", f"restart:{name}") for name in names[:MAX_SERVICE_BUTTONS]
               if len(f"restart:{name}".encode()) <= MAX_CALLBACK_BYTES]
-    rows = [single[i:i + 2] for i in range(0, len(single), 2)]
-    if len(names) > 1 or not single:
-        rows.append([(tr("🔁 Alle neu starten ({n})", n=len(names)), f"restart:*:{restarts.digest(names)}")])
+    return [single[i:i + 2] for i in range(0, len(single), 2)]
+
+
+def service_buttons(names: list[str]) -> Buttons:
+    """In der Übersicht: ein Dienst direkt; mehrere als „Alle“ und „Einzeln …“, die Einzelknöpfe in eigener Ansicht.
+
+    Lange Listen machten die Zustandsnachricht unübersichtlich (Hannes, 2026-12-04).
+    """
+    single = single_service_buttons(names)
+    if len(names) == 1 and single:
+        return single
+    rows = [[(tr("🔁 Alle neu starten ({n})", n=len(names)), f"restart:*:{restarts.digest(names)}")]]
+    if single:
+        rows.append([(tr("🔧 Einzeln neu starten …"), "services")])
     return rows
 
 

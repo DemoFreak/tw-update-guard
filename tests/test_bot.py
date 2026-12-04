@@ -216,7 +216,7 @@ class BotTest(unittest.TestCase):
         for title in ("Update braucht Freigabe", "Neustart ausstehend", "Dienste nutzen alte Dateien"):
             self.assertIn(title, text)
         data = actions(buttons)
-        for action in ("approve:abc", "reboot", "restart:cron", "restart:sshd", "check", "later:24"):
+        for action in ("approve:abc", "reboot", self.all_button("cron", "sshd"), "services", "check", "later:24"):
             self.assertIn(action, data)
         self.assertEqual(data.count("check"), 1)
         self.assertIn("Stand ", text)
@@ -1310,8 +1310,24 @@ class BotTest(unittest.TestCase):
             self.bot.tick()
         self.bot.pump()
         data = actions(self.shown()[1])
-        self.assertEqual(data[:3], ["restart:postfix", "restart:sshd",
-                                    f"restart:*:{restarts.digest(['postfix', 'sshd'])}"])
+        # Übersicht: „Alle“ und „Einzeln …“; die Einzelknöpfe stehen dahinter
+        self.assertEqual(data[:2], [f"restart:*:{restarts.digest(['postfix', 'sshd'])}", "services"])
+        self.press("services", message_id=self.panel_id())
+        text, buttons = self.shown()
+        self.assertIn("Dienste einzeln neu starten", text)
+        self.assertEqual(actions(buttons), ["restart:postfix", "restart:sshd", "back"])
+        # Ein Einzelknopf startet den Dienst; danach zeigt die Nachricht wieder die Übersicht
+        with mock.patch.object(restarts, "start", return_value={}) as start:
+            self.press("restart:sshd", message_id=self.panel_id())
+        start.assert_called_once_with(["sshd"])
+        self.assertIn("Dienste werden neu gestartet: sshd", self.shown()[0])
+
+    def test_single_service_keeps_its_own_button(self):
+        self.offer("sshd")
+        self.bot.pump()
+        data = actions(self.shown()[1])
+        self.assertIn("restart:sshd", data)
+        self.assertNotIn("services", data)
 
     # Was an der Konsole geschah, zeigen „Jetzt prüfen“ und „Status“ sofort (nicht erst nach 30 min)
     WAYS = {

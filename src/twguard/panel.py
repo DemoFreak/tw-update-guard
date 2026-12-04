@@ -25,6 +25,7 @@ from . import busy, details
 from .config import Config
 from .i18n import tr, trn
 from .notify import (ICONS, UNVERIFIED, clip, ladder_for, level, lingering_line, mode_value, service_buttons,
+                     single_service_buttons,
                      shutdown_planned, stamp, title)
 from .state import Issue, PendingPlan, State, pending_plan
 from .telegram import Buttons
@@ -276,6 +277,7 @@ def render(cfg: Config, st: State, now: float, configured_mode: str = "", kernel
         return Panel(f"{text}\n\n<i>{tr('Stand {when}', when=stamp(now))}</i>", buttons, _digest(text, buttons), overview)
     confirm = confirm_page(cfg.hostname, st, view.partition(":")[2]) if view.startswith("confirm:") else None
     confirm = confirm or (unit_page(cfg.hostname, st, view.partition(":")[2]) if view.startswith("unit:") else None)
+    confirm = confirm or (services_page(cfg.hostname, st) if view == "services" else None)
     if confirm:
         text, buttons = confirm
         return Panel(f"{text}\n\n<i>{tr('Stand {when}', when=stamp(now))}</i>", buttons, _digest(text, buttons), overview)
@@ -330,6 +332,18 @@ def confirm_page(host: str, st: State, fingerprint: str) -> tuple[str, Buttons] 
     lines = [f"❓ <b>{escape(host)}</b>: {question}", "", *_plan_lines(plan)]
     row = [(tr("✖️ Abbrechen"), "back"), (tr("✅ Ja, einspielen"), f"confirm:{fingerprint}")]
     return "\n".join(lines), [[button for button in row if busy.allowed(button[1], st)]]
+
+
+def services_page(host: str, st: State) -> tuple[str, Buttons] | None:
+    """Einzelknöpfe für die Dienste mit alten Dateien; None, wenn keine (mehr) anstehen oder gerade gesperrt."""
+    if "services" not in st.issues or not st.restart_services:
+        return None
+    rows = single_service_buttons(st.restart_services)
+    shown = [kept for kept in ([b for b in row if busy.allowed(b[1], st)] for row in rows) if kept]
+    if not shown:
+        return None
+    text = f"🔧 <b>{escape(host)}</b>: " + tr("Dienste einzeln neu starten")
+    return text, [*shown, [(tr("◀️ Zurück"), "back")]]
 
 
 def unit_page(host: str, st: State, name: str) -> tuple[str, Buttons] | None:
