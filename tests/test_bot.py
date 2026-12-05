@@ -1904,9 +1904,10 @@ class BotTest(unittest.TestCase):
             self.bot.watch_restart()
         result = next(t for t in self.tg.sent if "cron" in t and not t.startswith("⚠️ <b>server1</b>: 1"))
         self.assertIn("nutzt weiter alte Dateien: cron", result)
-        self.assertIn("Dienst sshd neu gestartet. Prozess screen (PID 6341, alice) nutzt bis zu seinem Ende "
-                      "weiter gelöschte Dateien.", result)
-        self.assertNotIn("✅", result)
+        # sshd gilt als neu gestartet; die übrig gebliebenen Prozesse nennt nur die Zustandsnachricht, nicht das
+        # Ergebnis noch einmal direkt darüber (Hannes, 2026-12-05)
+        self.assertIn("neu gestartet: sshd", result)
+        self.assertNotIn("screen", result)
         st = self.st()
         self.assertEqual(st.restart_services, ["cron"])
         self.assertEqual(list(st.lingering), ["sshd"])

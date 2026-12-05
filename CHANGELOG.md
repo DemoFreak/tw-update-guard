@@ -4,6 +4,13 @@ Published versions of tw-update-guard. Versions in between were development step
 published version. **Upgrade** notes name what you may have to change by hand; `twguard config-diff` shows which
 values in your `config.toml` differ from the defaults.
 
+## 0.10.20 – 2026-12-05
+
+- The restart result no longer repeats the leftover processes of a restarted service (e.g. a `screen` session
+  under cron); the service is listed under “restarted”, the hint stays in the state message right below
+
+**Upgrade:** none.
+
 ## 0.10.19 – 2026-12-05
 
 - A restart in two stages (`[services] first`) reports one line “restarted: …” for all services instead of one

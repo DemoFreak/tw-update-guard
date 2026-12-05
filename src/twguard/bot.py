@@ -14,14 +14,14 @@ import os
 import re
 import subprocess
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from html import escape
 from pathlib import Path
 
 from . import COMMIT, busy, details, messages, ota, panel, restarts, state, zypper
 from .config import MODES, Config
 from .i18n import EN, LANGUAGES, current, set_language, tr, trn
-from .notify import adopt_migration, clip, due_issues, fmt_age, lingering_line, issue_identity, minutes_of_day, mode_value, note_reminded, title
+from .notify import adopt_migration, clip, due_issues, fmt_age, issue_identity, minutes_of_day, mode_value, note_reminded, title
 from .telegram import Buttons, Telegram, TelegramError
 
 log = logging.getLogger(__name__)
@@ -802,13 +802,12 @@ class Bot:
                 lines.append(line("⚠️", tr("läuft, aber zypper ps gab keine Auskunft über alte Dateien: {services}",
                                            services=join(running))))
         else:
-            # Übrig gebliebene Prozesse beendet kein Neustart; der Dienst selbst ist erneuert
+            # Übrig gebliebene Prozesse beendet kein Neustart; der Dienst selbst ist erneuert. Sie stehen als Hinweis in
+            # der Zustandsnachricht, solange sie laufen; hier nicht noch einmal (Hannes: doppelt direkt hintereinander)
             old = [name for name in running if name in found.services and name not in found.lingering]
-            renewed = [name for name in running if name not in old and name not in found.lingering]
+            renewed = [name for name in running if name not in old]
             if renewed:
                 lines.append(line("✅", tr("neu gestartet: {services}", services=join(renewed))))
-            lines += [lingering_line(name, [asdict(proc) for proc in found.lingering[name]])
-                      for name in running if name in found.lingering]
             if old:
                 lines.append(line("⚠️", tr("nutzt weiter alte Dateien: {services}", services=join(old))))
         if stopped:
