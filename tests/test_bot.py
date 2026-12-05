@@ -1503,6 +1503,20 @@ class BotTest(unittest.TestCase):
         self.assertEqual(self.st().issues["manual"].snoozed_until, 0.0)
         self.assertIn("spielt gerade ein", self.tg.answered[-1])
 
+    def test_quiet_until_tomorrow_only_while_something_would_remind(self):
+        # Hannes: „1 day later“ war unklar und stand immer da; jetzt benannt nach Wirkung und nur, wenn sie eintritt
+        self.open_reboot()
+        self.bot.pump()
+        self.assertIn(("🔕 Bis morgen still", "later:24"), [b for row in self.shown()[1] for b in row])
+        self.press("later:24", message_id=self.panel_id())
+        self.assertNotIn("later:24", actions(self.shown()[1]))
+        # Ein geplanter Neustart ersetzt den Punkt: nichts, woran erinnert würde
+        with state.locked(self.bot.cfg.state_dir) as st:
+            st.issues["reboot"].snoozed_until = 0.0
+            st.shutdown = {"state": "planned", "mode": "reboot", "at": time.time() + 60}
+        self.bot.pump()
+        self.assertNotIn("later:24", actions(self.shown()[1]))
+
     def test_later_hidden_while_checking(self):
         # Fund vom 2026-11-13: während des Prüflaufs nach „Ja“ stand „1 Tag später“ noch da
         self.open_manual()
@@ -1682,10 +1696,10 @@ class BotTest(unittest.TestCase):
             self.finish_stage()
         st = self.st()
         self.assertEqual(st.restart_request, {})
-        # Ein Ergebnis für beide Stufen
+        # Ein Ergebnis für beide Stufen, eine Zeile „neu gestartet“ (Hannes: zwei Zeilen je Stufe waren unschön)
         result = next(text for text in self.tg.sent[sent:] if "neu gestartet:" in text)
-        self.assertIn("mariadb", result)
-        self.assertIn("dovecot", result)
+        self.assertEqual(result.count("neu gestartet:"), 1)
+        self.assertIn("mariadb, dovecot", result)
         # Fehlerprüfung vorgemerkt, für alle drei
         self.assertEqual(set(st.restart_watch["services"]), {"mariadb", "dovecot", "twguard-bot"})
 

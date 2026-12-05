@@ -194,7 +194,7 @@ def _offer_lines(st: State) -> list[str]:
                n=len(commits), commit=escape(offer.get("running", ""))), f"<pre>{escape(clip(shown, 800))}</pre>"]
 
 
-def _buttons(st: State) -> Buttons:
+def _buttons(st: State, now: float) -> Buttons:
     """Schaltflächen aller offenen Punkte; jede gehört zu dieser einen Nachricht."""
     rows: Buttons = []
     plan = pending_plan(st)
@@ -218,7 +218,12 @@ def _buttons(st: State) -> Buttons:
     if not plan and (st.last_plan.get("rows") or st.last_plan.get("problems")):
         general.append(("📋 Details", "details"))
     if st.issues:
-        general.append((tr("⏰ 1 Tag später"), "later:24"))
+        # Nur, wenn es etwas bewirkt: Ein Punkt würde noch erinnern (nicht schon still, nicht durch einen geplanten
+        # Neustart ersetzt). Name sagt, was er tut (Hannes: „1 Tag später“ war unklar)
+        reminding = [i for i in st.issues.values()
+                     if i.snoozed_until <= now and not (i.kind == "reboot" and shutdown_planned(st))]
+        if reminding:
+            general.append((tr("🔕 Bis morgen still"), "later:24"))
     # Was der Bot gerade abweisen würde, gar nicht erst anbieten; es kommt wieder, sobald es frei ist
     shown = ([button for button in row if busy.allowed(button[1], st)] for row in [*rows, general])
     return [row for row in shown if row]
@@ -272,7 +277,7 @@ def render(cfg: Config, st: State, now: float, configured_mode: str = "", kernel
             blocks.append((block, [clip_line(entry) for entry in block[:4]]))
     footer = _footer(cfg, st, kernel, booted)
     body = _fit(head, blocks, TEXT_LIMIT - len(footer) - 60)
-    buttons = _buttons(st)
+    buttons = _buttons(st, now)
     overview = _digest(body + footer, buttons)
     if view.startswith("details"):
         text, buttons = details_page(cfg.hostname, st, view.partition(":")[2])

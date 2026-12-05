@@ -89,10 +89,9 @@ class State:
     restart_services: list = field(default_factory=list)
     # Dienst → Prozesse, die alte Dateien halten, obwohl ein Neustart des Dienstes nichts bewirkt (restarts.note)
     lingering: dict = field(default_factory=dict)
-    # Laufender Neustart {"at", "services", "errors", "overdue", "settling_since", "later", "report", "loud",
-    # "started"}; überlebt
-    # den Neustart des Bots. "later": zweite Stufe (nach `[services] first`), "report"/"loud": Ergebnis der ersten,
-    # "started": Dienst → Zeitpunkt des Neustarts für die Fehlerprüfung
+    # Laufender Neustart {"at", "services", "errors", "overdue", "settling_since", "later", "done", "started"};
+    # überlebt den Neustart des Bots. "later": zweite Stufe (nach `[services] first`), "done": Ergebnis der ersten als
+    # Daten (current, errors, unsettled, unconfirmed), "started": Dienst → Zeitpunkt des Neustarts für die Fehlerprüfung
     restart_request: dict = field(default_factory=dict)
     # Fehlerprüfung im Journal nach einem Neustart {"due", "services": {Dienst: Zeitpunkt}} (restarts.error_burst)
     restart_watch: dict = field(default_factory=dict)

@@ -26,7 +26,7 @@ EN = {
         "Please resolve via SSH (zypper dup). “Details” shows the conflict.",
     "{title}, seit {age}": "{title}, for {age}",
     # Schaltflächen
-    "⏰ 1 Tag später": "⏰ 1 day later",
+    "🔕 Bis morgen still": "🔕 Quiet until tomorrow",
     "✅ Freigeben": "✅ Approve",
     "🔁 Neu starten": "🔁 Reboot",
     "▶️ Diesmal einspielen": "▶️ Install this time",

@@ -681,7 +681,11 @@ class Bot:
         unsettled = waiting if jobs is None else [name for name, s in current.items() if s == "unknown"]
         unconfirmed = [name for name in unconfirmed if name not in unsettled]
         current = {name: s for name, s in current.items() if name not in unsettled and name not in unconfirmed}
-        text, loud = self.restart_result(current, found, errors, unsettled, unconfirmed)
+        # Ergebnis einer früheren Stufe als Daten dazunehmen: eine Meldung für den ganzen Neustart, nicht je Stufe
+        done = request.get("done", {})
+        merged = {"current": {**done.get("current", {}), **current}, "errors": {**done.get("errors", {}), **errors},
+                  "unsettled": [*done.get("unsettled", []), *unsettled],
+                  "unconfirmed": [*done.get("unconfirmed", []), *unconfirmed]}
         now = time.time()
         renewed = {name: request["at"] for name, s in current.items() if s == "active"}
         later = request.get("later") or []
@@ -691,18 +695,20 @@ class Bot:
             for name, s in current.items():
                 if s != "active":
                     st.restart_suspects[name] = {"state": s, "at": now}
-            report = [*st.restart_request.get("report", []), *([text] if text else [])]
-            loud = loud or bool(st.restart_request.get("loud"))
             started = {**st.restart_request.get("started", {}), **renewed}
             if later:
                 # Erste Stufe fertig: jetzt die übrigen; das Ergebnis kommt am Ende zusammen
-                st.restart_request = {"at": now, "services": later, "later": [], "report": report, "loud": loud,
-                                      "started": started}
+                st.restart_request = {"at": now, "services": later, "later": [], "done": merged, "started": started}
             else:
+                text, loud = self.restart_result(merged["current"], found, merged["errors"], merged["unsettled"],
+                                                 merged["unconfirmed"])
+                # Auftrag einer älteren Version mit fertigem Text der ersten Stufe (bis 0.10.18)
+                text = "\n".join([*st.restart_request.get("report", []), *([text] if text else [])])
+                loud = loud or bool(st.restart_request.get("loud"))
                 st.restart_request = {}
                 if found is not None:
                     restarts.note(st, found, self.cfg.services.exclude)
-                panel.event(st, "\n".join(report), loud=loud)
+                panel.event(st, text, loud=loud)
                 if started:
                     # Läuft laut systemd heißt nicht, dass er arbeitet: nach einer Weile ins Journal sehen. Mit einer
                     # noch ausstehenden Prüfung zusammenführen, sonst ginge sie verloren (R8)

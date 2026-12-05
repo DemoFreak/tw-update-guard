@@ -4,6 +4,14 @@ Published versions of tw-update-guard. Versions in between were development step
 published version. **Upgrade** notes name what you may have to change by hand; `twguard config-diff` shows which
 values in your `config.toml` differ from the defaults.
 
+## 0.10.19 – 2026-12-05
+
+- A restart in two stages (`[services] first`) reports one line “restarted: …” for all services instead of one
+  per stage
+- “1 day later” is now “🔕 Quiet until tomorrow” and only shows while an open issue would still remind
+
+**Upgrade:** none.
+
 ## 0.10.18 – 2026-12-04
 
 - “Restart specific services …” is hidden while services restart, like the other restart buttons
