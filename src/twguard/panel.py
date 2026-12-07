@@ -225,8 +225,11 @@ def _buttons(st: State, now: float) -> Buttons:
         if reminding:
             general.append((tr("🔕 Bis morgen still"), "later:24"))
     # Was der Bot gerade abweisen würde, gar nicht erst anbieten; es kommt wieder, sobald es frei ist
-    shown = ([button for button in row if busy.allowed(button[1], st)] for row in [*rows, general])
-    return [row for row in shown if row]
+    # Erst ausblenden, dann umbrechen: höchstens zwei allgemeine Knöpfe je Zeile, sonst schneidet Telegram auf dem
+    # Telefon die Beschriftung ab (Hannes: „Quiet until …“)
+    shown = [[button for button in row if busy.allowed(button[1], st)] for row in rows]
+    general = [button for button in general if busy.allowed(button[1], st)]
+    return [row for row in shown if row] + [general[i:i + 2] for i in range(0, len(general), 2)]
 
 
 def _head(host: str, st: State, now: float, briefing: bool) -> str:

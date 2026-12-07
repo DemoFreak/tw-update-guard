@@ -1517,6 +1517,16 @@ class BotTest(unittest.TestCase):
         self.bot.pump()
         self.assertNotIn("later:24", actions(self.shown()[1]))
 
+    def test_general_buttons_at_most_two_per_row(self):
+        # Fund vom 2026-12-07: „Jetzt prüfen“, „Details“ und „Bis morgen still“ in einer Zeile, Text abgeschnitten
+        self.open_reboot()
+        self.set_plan()
+        self.bot.pump()
+        buttons = self.shown()[1]
+        self.assertTrue(all(len(row) <= 2 for row in buttons))
+        self.assertEqual([b[1] for b in buttons[-2]], ["check", "details"])
+        self.assertEqual([b[1] for b in buttons[-1]], ["later:24"])
+
     def test_later_hidden_while_checking(self):
         # Fund vom 2026-11-13: während des Prüflaufs nach „Ja“ stand „1 Tag später“ noch da
         self.open_manual()

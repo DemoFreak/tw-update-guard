@@ -4,6 +4,13 @@ Published versions of tw-update-guard. Versions in between were development step
 published version. **Upgrade** notes name what you may have to change by hand; `twguard config-diff` shows which
 values in your `config.toml` differ from the defaults.
 
+## 0.10.21 – 2026-12-07
+
+- At most two general buttons per row (“Check now”, “Details”, “Quiet until tomorrow”); with three in one row the
+  phone cut off the labels
+
+**Upgrade:** none.
+
 ## 0.10.20 – 2026-12-05
 
 - The restart result no longer repeats the leftover processes of a restarted service (e.g. a `screen` session
