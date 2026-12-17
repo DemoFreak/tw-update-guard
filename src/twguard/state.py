@@ -99,6 +99,10 @@ class State:
     # laufen (→ {"state", "at"}), je mit "status" nach „Log-Details“;
     # Hinweis mit Knopf zum erneuten Neustart, bis neu gestartet, nach einem Tag oder nach dem Boot
     restart_suspects: dict = field(default_factory=dict)
+    # Rückweg über Snapper: Legt zypper vor dem Einspielen einen Snapshot an (Prüflauf, `zypper.snapper_active`)?
+    snapshots: bool = False
+    # Snapshot vor dem letzten eigenen Einspielen {"number", "at"}; gilt bis zum nächsten Boot
+    last_snapshot: dict = field(default_factory=dict)
     # Ereignisse, die noch zugestellt werden müssen, je {"id", "chat_id", "message_id", "at", "text", "loud"}
     # (panel.event). chat_id und message_id (None) nur, damit eine zurückgerollte Version 0.9 sie zustellt
     outbox: list = field(default_factory=list)

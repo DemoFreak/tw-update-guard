@@ -405,6 +405,12 @@ then write /start@botname in the group again and repeat twguard telegram-ids."""
     'Wartezeit nach Too Many Requests, noch {n} s': 'waiting after Too Many Requests, {n} s left',
     'Sendepause, noch {n} s': 'sending paused, {n} s left',
     '(danach: {services})': '(then: {services})',
+    'Vor dem Einspielen legt snapper einen Snapshot an; das System lässt sich zurückrollen.':
+        'snapper takes a snapshot before installing; the system can be rolled back.',
+    '↩️ Snapshot vor dem Einspielen: #{n}. Zurück: <code>snapper rollback {n}</code>, danach neu starten (nur das System; /var, /home, /srv bleiben).':
+        '↩️ Snapshot before installing: #{n}. To go back: <code>snapper rollback {n}</code>, then reboot (system only; /var, /home, /srv stay).',
+    '↩️ Snapshot vor dem Einspielen: #{n}. Zurück: <code>snapper rollback {n}</code>, danach neu starten.':
+        '↩️ Snapshot before installing: #{n}. To go back: <code>snapper rollback {n}</code>, then reboot.',
     'nur Neubau': 'rebuild only',
     'kleine Änderung': 'small change',
     'Nebenversion': 'minor version',

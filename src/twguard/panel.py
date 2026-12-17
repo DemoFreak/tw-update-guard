@@ -94,16 +94,20 @@ def _issue_block(st: State, issue: Issue, now: float, cfg: Config) -> list[str]:
     if issue.kind == "services":
         lines.append(escape(clip(", ".join(st.restart_services), 600)))
     elif issue.kind == "manual":
-        lines += _plan_lines(pending_plan(st))
+        lines += _plan_lines(pending_plan(st), st.snapshots)
     elif issue.kind == "apply-failed":
         lines.append(escape(clip(issue.detail, 600)))
         lines.append(tr("Bitte per SSH nachsehen (journalctl -u twguard-check), danach „Behoben“."))
+    # Rückweg nach dem eigenen Einspielen, solange es darauf ankommt (Freigabehilfe, Hannes 2026-12-17)
+    if issue.kind in ("apply-failed", "reboot") and st.last_snapshot.get("number"):
+        lines.append(tr("↩️ Snapshot vor dem Einspielen: #{n}. Zurück: <code>snapper rollback {n}</code>, danach neu "
+                        "starten (nur das System; /var, /home, /srv bleiben).", n=st.last_snapshot["number"]))
     elif issue.kind in ("error", "stale"):
         lines.append(escape(clip(issue.detail, 600)))
     return lines
 
 
-def _plan_lines(plan: PendingPlan | None) -> list[str]:
+def _plan_lines(plan: PendingPlan | None, rollback: bool = False) -> list[str]:
     """Inhalt zu einem ausstehenden Plan, gleich ob er Freigabe braucht oder nur beobachtet wird."""
     if plan is None:
         return []
@@ -112,6 +116,9 @@ def _plan_lines(plan: PendingPlan | None) -> list[str]:
         lines.append(escape(clip(plan.reasons, DETAIL_LIMIT)))
     if plan.needs_approval and not plan.approvable:
         lines.append(tr("Bitte per SSH lösen (zypper dup). „Details“ zeigt den Konflikt."))
+    if rollback and plan.approvable:
+        # Freigabehilfe (Hannes, 2026-12-17): der Weg zurück, wenn etwas schiefgeht
+        lines.append("↩️ " + tr("Vor dem Einspielen legt snapper einen Snapshot an; das System lässt sich zurückrollen."))
     return lines
 
 
@@ -269,7 +276,7 @@ def render(cfg: Config, st: State, now: float, configured_mode: str = "", kernel
     plan = pending_plan(st)
     if plan and not plan.needs_approval:
         # Ein Plan, der Freigabe braucht, steht schon als offener Punkt da (mit Eskalation)
-        summary, *rest = _plan_lines(plan) or [""]
+        summary, *rest = _plan_lines(plan, st.snapshots) or [""]
         pending = ["👀 " + tr("Ausstehend: {plan}", plan=summary), *rest]
         blocks.append((pending, pending))
     offer = _offer_lines(st)
@@ -339,7 +346,7 @@ def confirm_page(host: str, st: State, fingerprint: str) -> tuple[str, Buttons] 
     if plan is None or not plan.approvable or plan.fingerprint != fingerprint:
         return None
     question = tr("Dieses Update jetzt einspielen?") if plan.needs_approval else tr("Diese Updates diesmal einspielen?")
-    lines = [f"❓ <b>{escape(host)}</b>: {question}", "", *_plan_lines(plan)]
+    lines = [f"❓ <b>{escape(host)}</b>: {question}", "", *_plan_lines(plan, st.snapshots)]
     row = [(tr("✖️ Abbrechen"), "back"), (tr("✅ Ja, einspielen"), f"confirm:{fingerprint}")]
     return "\n".join(lines), [[button for button in row if busy.allowed(button[1], st)]]
 

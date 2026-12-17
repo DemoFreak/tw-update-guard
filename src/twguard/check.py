@@ -227,6 +227,7 @@ def _run(cfg: Config, dry_run: bool, configured: str | None = None, requested: b
     with state.locked(cfg.state_dir) as st:
         st.resolve("error")
         st.last_check_ok = time.time()
+        st.snapshots = zypper.snapper_active()
         st.last_plan_text = describe(plan)
         st.last_plan = details.snapshot(plan)
         st.pending_text = ""
@@ -297,7 +298,12 @@ def _apply(cfg: Config, plan: zypper.Plan, verdict: Verdict, fingerprint: str, a
     if verdict.reboot_expected:
         summary += ", " + tr("danach Neustart nötig")
     phase(cfg, "apply", summary)
+    before = zypper.latest_snapshot() if zypper.snapper_active() else None
     rc, output, applied = zypper.apply(cfg.dup_args)
+    snapshot = zypper.snapshot_before_apply(before)
+    if snapshot is not None:
+        with state.locked(cfg.state_dir) as st:
+            st.last_snapshot = {"number": snapshot, "at": time.time()}
     log.info(tr("zypper dup: Exit-Code %s\n%s"), rc, "\n".join(output.splitlines()[-200:]))
     if rc not in zypper.OK_CODES:
         tail = "\n".join(output.strip().splitlines()[-15:])
@@ -315,7 +321,7 @@ def _apply(cfg: Config, plan: zypper.Plan, verdict: Verdict, fingerprint: str, a
     found = restarts.survey()
     # Die übrigen Dienste bietet die Zustandsnachricht zum Neustart an
     skipped = restarts.split(found.services if found else [], cfg.services.exclude)[1]
-    report = format_report(cfg.hostname, plan.packages_to_change, approved, skipped, deviation, unverified)
+    report = format_report(cfg.hostname, plan.packages_to_change, approved, skipped, deviation, unverified, snapshot)
     with state.locked(cfg.state_dir) as st:
         st.resolve("manual")
         st.resolve("apply-failed")

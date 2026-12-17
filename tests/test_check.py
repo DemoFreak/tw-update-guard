@@ -30,6 +30,10 @@ class CheckTest(unittest.TestCase):
             ("dry_run", {"side_effect": lambda args: routine_plan()}),
             ("apply", {"side_effect": lambda args: (0, "", routine_plan())}),
             ("needs_rebooting", {"return_value": False}),
+            # Unabhängig davon, ob der Testrechner snapper hat
+            ("snapper_active", {"return_value": False}),
+            ("latest_snapshot", {"return_value": None}),
+            ("snapshot_before_apply", {"return_value": None}),
         ):
             setattr(self, target, mock.patch.object(check.zypper, target, **kwargs).start())
         self.survey = mock.patch.object(check.restarts, "survey", return_value=check.restarts.Survey([], {})).start()
@@ -586,6 +590,43 @@ class CheckTest(unittest.TestCase):
             st.approved_fingerprint = "abc"
         check._fail(cfg, "apply-failed", "zypper dup endete mit Exit-Code 8", False)
         self.assertEqual(state.load(Path(self.tmp.name) / "state.json").approved_fingerprint, "")
+
+    def test_rollback_shown_before_and_after_installing(self):
+        # Freigabehilfe (Hannes, 2026-12-17): Rückweg über Snapper vor der Freigabe und im Bericht
+        cfg = self.cfg("auto")
+        self.snapper_active.return_value = True
+        self.dry_run.side_effect = lambda args: Plan(
+            sections={"to-upgrade": [Solvable("grub2", "2.12-61.1", "x86_64", edition_old="2.12-60.1")]},
+            packages_to_change=1, raw="<stream/>")
+        check.run(cfg)
+        with state.locked(cfg.state_dir) as st:
+            self.assertTrue(st.snapshots)
+            text = panel.render(cfg, st, time.time()).text
+        self.assertIn("snapper einen Snapshot an", text)
+        self.assertIn("(nur Neubau)", text)
+        # Freigegeben und eingespielt: Nummer des Snapshots im Bericht und bei „Neustart ausstehend“
+        with state.locked(cfg.state_dir) as st:
+            st.approved_fingerprint = st.issues["manual"].fingerprint
+        self.apply.side_effect = lambda args: (0, "", self.dry_run(args))
+        self.needs_rebooting.return_value = True
+        self.latest_snapshot.return_value = 410
+        self.snapshot_before_apply.return_value = 412
+        check.run(cfg)
+        self.snapshot_before_apply.assert_called_with(410)
+        self.assertIn("snapper rollback 412", self.events()[-1])
+        with state.locked(cfg.state_dir) as st:
+            self.assertEqual(st.last_snapshot["number"], 412)
+            text = panel.render(cfg, st, time.time()).text
+        self.assertIn("snapper rollback 412", text)
+
+    def test_no_rollback_line_without_snapper(self):
+        cfg = self.cfg("auto")
+        self.dry_run.side_effect = lambda args: Plan(
+            sections={"to-upgrade": [Solvable("grub2", "2.12-61.1", "x86_64", edition_old="2.12-60.1")]},
+            packages_to_change=1, raw="<stream/>")
+        check.run(cfg)
+        with state.locked(cfg.state_dir) as st:
+            self.assertNotIn("snapper", panel.render(cfg, st, time.time()).text)
 
     def test_expired_approval_is_reported(self):
         cfg = self.cfg("auto")

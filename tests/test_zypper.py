@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 import tempfile
@@ -158,3 +159,42 @@ class ParsePlanTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SnapperTest(unittest.TestCase):
+    """Rückweg über Snapper (Freigabehilfe, Hannes 2026-12-17)."""
+
+    LIST = json.dumps({"root": [
+        {"number": 0, "type": "single", "description": "current"},
+        {"number": 410, "type": "post", "pre-number": 409, "description": "zypp(zypper)"},
+        {"number": 411, "type": "single", "description": "timeline"},
+        {"number": 412, "type": "pre", "description": "zypp(zypper)"},
+        {"number": 413, "type": "post", "pre-number": 412, "description": "zypp(zypper)"},
+    ]})
+
+    def run_with(self, stdout, rc=0):
+        return mock.patch("subprocess.run", return_value=subprocess.CompletedProcess([], rc, stdout, ""))
+
+    def test_pre_snapshot_of_the_install(self):
+        with self.run_with(self.LIST):
+            self.assertEqual(zypper.latest_snapshot(), 413)
+            self.assertEqual(zypper.snapshot_before_apply(410), 412)
+            self.assertIsNone(zypper.snapshot_before_apply(413))
+
+    def test_no_answer(self):
+        with self.run_with("", rc=1):
+            self.assertIsNone(zypper.latest_snapshot())
+            self.assertIsNone(zypper.snapshot_before_apply(410))
+        with self.run_with("kein JSON"):
+            self.assertIsNone(zypper.latest_snapshot())
+        self.assertIsNone(zypper.snapshot_before_apply(None))
+
+    def test_active_needs_plugin_and_root_config(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            plugin, config = Path(tmp, "plugin"), Path(tmp, "root")
+            with mock.patch.object(zypper, "SNAPPER_PLUGIN", plugin), mock.patch.object(zypper, "SNAPPER_ROOT_CONFIG", config):
+                self.assertFalse(zypper.snapper_active())
+                plugin.write_text("")
+                self.assertFalse(zypper.snapper_active())
+                config.write_text("")
+                self.assertTrue(zypper.snapper_active())

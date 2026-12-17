@@ -292,6 +292,7 @@ class Bot:
         st.lingering = {}
         st.restart_watch = {}
         st.restart_suspects = {}
+        st.last_snapshot = {}  # nach dem Boot ist der Rückweg kein offener Punkt mehr
         st.unverified = ["reboot", "services"]
         st.reboot_planning = {}
         busy.note_shutdown(st, busy.Shutdown("none"))

@@ -4,6 +4,14 @@ Published versions of tw-update-guard. Versions in between were development step
 published version. **Upgrade** notes name what you may have to change by hand; `twguard config-diff` shows which
 values in your `config.toml` differ from the defaults.
 
+## 0.10.23 – 2026-12-17
+
+- Way back via snapper: if snapper takes a snapshot before installing, the approval says so; after installing,
+  the report, “Install failed” and “Reboot pending” name the snapshot and `snapper rollback <number>`. Only shown;
+  rolling back stays a deliberate step via SSH
+
+**Upgrade:** none.
+
 ## 0.10.22 – 2026-12-17
 
 - Each package in the reasons for approval says what changes in its version number: “rebuild only”, “small

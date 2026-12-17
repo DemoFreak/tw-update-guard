@@ -175,7 +175,7 @@ UNVERIFIED = {"reboot": lambda: tr("Neustartbedarf"), "services": lambda: tr("Di
 
 
 def format_report(host: str, packages: int, approved: bool, services: list[str],
-                    deviation: list[str] | None = None, unverified: bool = False) -> str:
+                    deviation: list[str] | None = None, unverified: bool = False, snapshot: int | None = None) -> str:
     """Ereignis nach dem Einspielen; ein nötiger Neustart steht als offener Punkt in der Zustandsnachricht."""
     lines = [f"✅ <b>{escape(host)}</b>: " + trn("{n} Paket aktualisiert", "{n} Pakete aktualisiert", packages)
              + (tr(" (freigegeben)") if approved else "")]
@@ -191,6 +191,9 @@ def format_report(host: str, packages: int, approved: bool, services: list[str],
     if services:
         shown = ", ".join(services[:20]) + (" …" if len(services) > 20 else "")
         lines.append(tr("Ausgenommen vom Neustart, nutzen alte Bibliotheken: {services}", services=escape(shown)))
+    if snapshot is not None:
+        lines.append(tr("↩️ Snapshot vor dem Einspielen: #{n}. Zurück: <code>snapper rollback {n}</code>, danach "
+                        "neu starten.", n=snapshot))
     return "\n".join(lines)
 
 

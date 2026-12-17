@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
 import re
@@ -324,3 +325,44 @@ def rpmdb_mtime() -> float:
         except FileNotFoundError:
             continue
     return 0.0
+
+
+# Rückweg über Snapper (Entwurf Freigabehilfen, Hannes 2026-12-17): Auf Tumbleweed mit btrfs legt das zypp-Plugin vor und
+# nach jeder Transaktion einen Snapshot an. twguard zeigt nur, dass und welcher; zurückrollen bleibt eine Handlung per SSH
+SNAPPER_PLUGIN = Path("/usr/lib/zypp/plugins/commit/snapper-zypp-plugin")
+SNAPPER_ROOT_CONFIG = Path("/etc/snapper/configs/root")
+SNAPPER_TIMEOUT = 30
+
+
+def snapper_active() -> bool:
+    """Legt zypper vor dem Einspielen einen Snapshot des Wurzeldateisystems an? Ohne Abfrage, nur vorhandene Dateien."""
+    return SNAPPER_PLUGIN.exists() and SNAPPER_ROOT_CONFIG.exists()
+
+
+def snapshots() -> list[dict] | None:
+    """Snapshots der Konfiguration root laut `snapper --jsonout list`; None ohne Auskunft (kein snapper, kein root)."""
+    try:
+        p = subprocess.run(["snapper", "--jsonout", "-c", "root", "list"], capture_output=True, text=True,
+                           timeout=SNAPPER_TIMEOUT)
+        data = json.loads(p.stdout) if p.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return None
+    entries = data.get("root") if isinstance(data, dict) else None
+    return [e for e in entries if isinstance(e, dict) and isinstance(e.get("number"), int)] if isinstance(entries, list) else None
+
+
+def latest_snapshot() -> int | None:
+    """Höchste Snapshot-Nummer vor dem Einspielen; None ohne Auskunft."""
+    found = snapshots()
+    return max((e["number"] for e in found), default=0) if found is not None else None
+
+
+def snapshot_before_apply(previous: int | None) -> int | None:
+    """Der Snapshot, den das zypp-Plugin vor dem eben abgeschlossenen Einspielen angelegt hat: der erste vom Typ
+    „pre“ mit Beschreibung „zypp(…)“ nach `previous`. None, wenn nicht feststellbar."""
+    if previous is None:
+        return None
+    found = snapshots() or []
+    numbers = [e["number"] for e in found if e["number"] > previous and e.get("type") == "pre"
+               and str(e.get("description", "")).startswith("zypp(")]
+    return min(numbers) if numbers else None
