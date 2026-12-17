@@ -25,7 +25,7 @@ SOURCE = Path(bot.__file__).parent
 
 def source_texts() -> set[str]:
     """Alle Texte aus tr()- und trn()-Aufrufen im Code und aus den Tabellen."""
-    texts = set(notify.TITLES.values()) | set(rules.SECTION_TITLES.values()) | {bot.HELP, messages.REPLACED, cli.BOT_RUNNING}
+    texts = set(notify.TITLES.values()) | set(rules.SECTION_TITLES.values()) | set(rules.CHANGE_KINDS.values()) | {bot.HELP, messages.REPLACED, cli.BOT_RUNNING}
     texts |= {text for _, text in bot.MENU} | set(bot.KEY_LABELS)
     for path in SOURCE.glob("*.py"):
         for node in ast.walk(ast.parse(path.read_text())):

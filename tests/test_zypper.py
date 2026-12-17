@@ -39,7 +39,7 @@ class ParsePlanTest(unittest.TestCase):
     def test_upgrade_classified_by_real_format(self):
         verdict = classify(parse_plan(fixture("upgrade-real.xml")), Rules())
         self.assertFalse(verdict.auto)
-        self.assertEqual(verdict.reasons, ["kritisches Paket: grub2 2.16-3.1 → 2.16-4.1"])
+        self.assertEqual(verdict.reasons, ["kritisches Paket: grub2 2.16-3.1 → 2.16-4.1 (nur Neubau)"])
 
     def test_install(self):
         plan = parse_plan(fixture("in-real.xml"))

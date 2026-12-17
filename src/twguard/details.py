@@ -8,7 +8,7 @@ import time
 from html import escape
 
 from .i18n import current, tr
-from .rules import SECTION_TITLES, plan_summary
+from .rules import SECTION_TITLES, plan_summary, change_kind
 from .zypper import Plan
 
 VIEWS = ("name", "version")
@@ -52,7 +52,7 @@ def version_change(old: str, new: str) -> str:
 
 
 def _is_rebuild(old: str, new: str) -> bool:
-    return bool(old) and old.rsplit("-", 1)[0] == new.rsplit("-", 1)[0]
+    return change_kind(old, new) == "rebuild"
 
 
 def _by_name(rows: list[list[str]]) -> list[str]:

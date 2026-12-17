@@ -111,6 +111,54 @@ def _grouped(found: list[tuple[str, Solvable, str]]) -> list[str]:
     return lines
 
 
+# Art der Versionsänderung, nur zur Anzeige neben einem Freigabegrund (Entwurf Freigabehilfen, Hannes 2026-12-17).
+# Beschreibt die Versionsnummer, nicht das Risiko; die Einstufung hängt nicht davon ab
+CHANGE_KINDS = {"rebuild": "nur Neubau", "small": "kleine Änderung", "minor": "Nebenversion", "major": "Hauptversion"}
+_GIT_ID = re.compile(r"g[0-9a-f]{7,}")
+# Version als Datum (20261026): ein neuer Stand, keine Hauptversion
+_DATE = re.compile(r"(19|20)\d{6}")
+
+
+def _version_parts(version: str) -> list[str]:
+    """Teile der Version ohne Git-Kennungen (z. B. 112+suse.62.g1b64cef → 112, suse, 62)."""
+    return [part for part in re.split(r"[.+_~^-]", version) if part and not _GIT_ID.fullmatch(part)]
+
+
+def _newer(old: str, new: str) -> bool:
+    if old.isdigit() and new.isdigit():
+        return int(new) > int(old)
+    return new > old
+
+
+def change_kind(old: str, new: str) -> str:
+    """„rebuild“, „small“, „minor“ oder „major“; leer, wenn nicht erkennbar oder älter (Downgrade).
+
+    Version und Release trennt der letzte Bindestrich, ein Epoch („1:“) zählt nicht. Gleiche Version, anderes Release:
+    nur neu gebaut. Sonst entscheidet die Stelle des ersten Unterschieds.
+    """
+    if not old or not new or old == new:
+        return ""
+    old_version, new_version = (edition.split(":", 1)[-1].rsplit("-", 1)[0] for edition in (old, new))
+    if old_version == new_version:
+        return "rebuild"
+    a, b = _version_parts(old_version), _version_parts(new_version)
+    for index, (x, y) in enumerate(zip(a, b)):
+        if x != y:
+            if not _newer(x, y):
+                return ""
+            if index == 0 and _DATE.fullmatch(x) and _DATE.fullmatch(y):
+                return "small"
+            return ("major", "minor")[index] if index < 2 else "small"
+    # Gleicher Anfang, eine Seite länger (1.2 → 1.2.1): eine kleine Änderung, wenn sie neuer ist
+    return "small" if len(b) > len(a) else ""
+
+
+def with_kind(s: Solvable, line: str) -> str:
+    """Zeile eines Freigabegrunds mit der Art der Versionsänderung in Klammern, wenn erkennbar."""
+    kind = change_kind(s.edition_old, s.edition)
+    return f"{line} ({tr(CHANGE_KINDS[kind])})" if kind else line
+
+
 def _branch(edition: str, depth: int) -> tuple[int, ...]:
     return tuple(int(part) for part in version_key(edition, depth))
 
@@ -145,7 +193,7 @@ def classify(plan: Plan, rules: Rules, running_kernel: str | None = None) -> Ver
 
     for s in changed:
         if _matches(s.name, rules.block):
-            add(tr("kritisches Paket"), s, tr("kritisches Paket: {package}", package=s.label()))
+            add(tr("kritisches Paket"), s, with_kind(s, tr("kritisches Paket: {package}", package=s.label())))
     for s in removals:
         if _matches(s.name, rules.block):
             add(tr("kritisches Paket wird entfernt"), s, tr("kritisches Paket wird entfernt: {package}", package=s.label()))
@@ -156,9 +204,9 @@ def classify(plan: Plan, rules: Rules, running_kernel: str | None = None) -> Ver
             continue
         # Ohne Ausgangsversion lässt sich ein Sprung nicht ausschließen
         if not s.edition_old:
-            add(tr("Ausgangsversion unbekannt"), s, tr("Ausgangsversion unbekannt: {package}", package=s.label()))
+            add(tr("Ausgangsversion unbekannt"), s, with_kind(s, tr("Ausgangsversion unbekannt: {package}", package=s.label())))
         elif version_key(s.edition_old, depth) != version_key(s.edition, depth):
-            add(tr("Versionssprung"), s, tr("Versionssprung: {package}", package=s.label()))
+            add(tr("Versionssprung"), s, with_kind(s, tr("Versionssprung: {package}", package=s.label())))
 
     running = os.uname().release if running_kernel is None else running_kernel
     for s in installs + upgrades:

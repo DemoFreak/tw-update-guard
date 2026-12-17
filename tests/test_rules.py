@@ -4,7 +4,7 @@ from pathlib import Path
 
 import testlang  # noqa: F401
 from twguard.config import Config
-from twguard.rules import Rules, classify, version_key
+from twguard.rules import Rules, change_kind, classify, version_key
 from twguard.zypper import Plan, Solvable, parse_plan
 
 
@@ -39,7 +39,7 @@ class ClassifyTest(unittest.TestCase):
         self.assertFalse(v.auto)
         self.assertEqual(v.reasons, [
             "Downgrade: 54 Pakete (apache2-mod_php8, php8, php8-bcmath, …)",
-            "kritisches Paket: dracut 112-62.1 → 112-63.1",
+            "kritisches Paket: dracut 112-62.1 → 112-63.1 (nur Neubau)",
         ])
 
     def test_few_packages_with_the_same_reason_stay_single_lines(self):
@@ -47,6 +47,30 @@ class ClassifyTest(unittest.TestCase):
         v = classify(plan(to_downgrade=downgrades), self.rules)
         self.assertEqual(len(v.reasons), 3)
         self.assertTrue(all(r.startswith("Downgrade: ") for r in v.reasons))
+
+    def test_change_kind_from_real_editions(self):
+        # Entwurf Freigabehilfen (Hannes, 2026-12-17): nur Anzeige, beschreibt die Versionsnummer
+        cases = [
+            ("112+suse.62.g1b64cef-1.1", "112+suse.63.g62ea8ea-1.1", "small"),  # dracut, Git-Kennung zählt nicht
+            ("2.12-60.1", "2.12-61.1", "rebuild"),                              # grub2, nur Release
+            ("2.3.2-3.1", "2.5.2-1.1", "minor"),                                # firewalld
+            ("3.5.1-1.1", "4.0.0-1.1", "major"),                                # openssl
+            ("7.3.6-2.1", "7.3.8-1.1", "small"),                                # Kernel-Patch
+            ("2.8.12-66.20", "2.10.3-1.1", "minor"),                            # zweistellig: 8 < 10
+            ("20261026-4371.1", "20261027-4373.1", "small"),                    # Datum als Version
+            ("1:2.3-1", "1:2.4-1", "minor"),                                    # Epoch zählt nicht
+            ("1.2-1", "1.2.1-1", "small"),
+            ("8.5.12-3.1", "8.5.12-2.1", "rebuild"),                            # Release zurück: Downgrade-Grund
+            ("2.5.2-1.1", "2.3.2-3.1", ""),                                     # älter
+            ("", "1.0-1", ""),                                                  # neu installiert
+        ]
+        for old, new, kind in cases:
+            with self.subTest(old=old, new=new):
+                self.assertEqual(change_kind(old, new), kind)
+
+    def test_reason_line_names_the_kind(self):
+        v = classify(plan(to_upgrade=[up("firewalld", "2.3.2-3.1", "2.5.2-1.1")]), self.rules)
+        self.assertEqual(v.reasons, ["kritisches Paket: firewalld 2.3.2-3.1 → 2.5.2-1.1 (Nebenversion)"])
 
     def kernel_plan(self, new, name="kernel-default"):
         return plan(to_install=[pkg(name, new)], to_remove=[pkg(name, "7.3.0-1.1")])
