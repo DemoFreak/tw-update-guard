@@ -201,7 +201,7 @@ def _hint_lines(cfg: Config, st: State, configured_mode: str) -> list[str]:
     lines += ["🔴 " + tr("Prüfung „{name}“ fehlgeschlagen ({outcome})", name=escape(f["name"]),
                           outcome=escape(clip(jobs.outcome(f), 200))) for f in st.check_failures.values()]
     if cfg.jobs_error:
-        lines.append("⚠️ " + tr("Eigene Prüfungen und Befehle sind aus: {reason}", reason=escape(clip(cfg.jobs_error, 400))))
+        lines.append("⚠️ " + tr("Vordefinierte Prüfungen und Befehle sind aus: {reason}", reason=escape(clip(cfg.jobs_error, 400))))
     if cfg.mode != configured_mode:
         lines.append("⚙️ " + tr("Modus {mode} bis zum nächsten Neustart des Bots, in der Konfiguration {configured}.",
                                mode=mode_value(cfg.mode), configured=mode_value(configured_mode)))
@@ -245,7 +245,7 @@ def _buttons(cfg: Config, st: State, now: float) -> Buttons:
     if not plan and (st.last_plan.get("rows") or st.last_plan.get("problems")):
         general.append(("📋 Details", "details"))
     if cfg.commands or cfg.checks:
-        general.append((tr("▶️ Befehle"), "commands"))
+        general.append((tr("🧰 Erweitert"), "commands"))
     if st.issues:
         # Nur, wenn es etwas bewirkt: Ein Punkt würde noch erinnern (nicht schon still, nicht durch einen geplanten
         # Neustart ersetzt). Name sagt, was er tut (Hannes: „1 Tag später“ war unklar)
@@ -387,11 +387,11 @@ def jobs_page(cfg: Config, st: State, view: str) -> tuple[str, Buttons] | None:
     back = (tr("◀️ Zurück"), "back")
     rows: Buttons = []
     if kind == "commands" and (cfg.commands or cfg.checks):
-        text = f"▶️ {host}: " + tr("vorab definierte Befehle")
+        text = f"🧰 {host} · " + tr("Erweitert: vordefinierte Befehle und Prüfungen")
         single = [(f"▶️ {c.name}", f"run:{jobs.key(c)}") for c in cfg.commands]
         rows = [single[i:i + 2] for i in range(0, len(single), 2)]
         if cfg.checks:
-            rows.append([(tr("🔎 Eigene Prüfungen ausführen ({n})", n=len(cfg.checks)), "recheck:*")])
+            rows.append([(tr("🔎 Vordefinierte Prüfungen ausführen ({n})", n=len(cfg.checks)), "recheck:*")])
         if st.last_run:
             rows.append([(tr("📄 Letztes Ergebnis"), "result")])
         rows.append([back])
@@ -432,7 +432,7 @@ def jobs_page(cfg: Config, st: State, view: str) -> tuple[str, Buttons] | None:
         if run.get("after"):
             text += "\n" + tr("Prüfung danach: {result}", result=escape(clip(run["after"], 300)))
         text += f"\n<pre>{clip_tail(run.get('output') or tr('(keine Ausgabe)'), 2800)}</pre>"
-        rows = [[(tr("▶️ Befehle"), "commands"), back]] if cfg.commands or cfg.checks else [[back]]
+        rows = [[(tr("🧰 Erweitert"), "commands"), back]] if cfg.commands or cfg.checks else [[back]]
     else:
         return None
     shown = ([button for button in row if busy.allowed(button[1], st)] for row in rows)

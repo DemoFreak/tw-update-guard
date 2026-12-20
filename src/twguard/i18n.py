@@ -455,8 +455,8 @@ then write /start@botname in the group again and repeat twguard telegram-ids."""
     '🔄 Prüfung läuft: Probelauf': '🔄 Check running: dry run',
     '🔄 Prüfung läuft: Repos auffrischen': '🔄 Check running: refreshing repos',
     '🔄 Prüfung startet …': '🔄 Check starting …',
-    'Befehle. In der Gruppe als Antwort auf eine Nachricht dieses Bots oder mit @botname:\n/status – Zustandsnachricht nach unten holen (ohne @botname antworten alle Server)\n/details – Paketliste des letzten Probelaufs in der Zustandsnachricht\n/approve – gemeldetes Update freigeben und einspielen\n/check – sofort prüfen (ohne @botname: alle Server)\n/later 1d – Erinnerungen aufschieben (z. B. 12h, 2d)\n/reboot – Neustart in 1 Minute\n/cancel – geplanten Neustart abbrechen\n/update – neuen Stand von twguard holen (ohne @botname: alle Server)\n/version – Version und Modus\n/run – vorab definierte Befehle und eigene Prüfungen (ohne @botname: alle Server, die welche haben)\n/language en – Sprache bis zum nächsten Neustart des Bots ändern (ohne @botname: alle Server)\n/mode auto – Modus bis zum nächsten Neustart des Bots ändern (auto oder observe; nur gezielt)\n/help – diese Hilfe (ohne @botname antwortet nur ein Server, gezielt jeder)\n/keyboard – feste Tastatur einblenden (/keyboard off: ausblenden)\n\nDie Tastatur „📊 Status“, „🔄 Alle prüfen“, „⬆️ Update“, „🏷️ Version“, „❓ Hilfe“ gilt für alle Server.\nDie Schaltflächen stehen in der Zustandsnachricht, der jeweils neuesten Nachricht mit Schaltflächen.':
-        'Commands. In a group as a reply to a message from this bot or with @botname:\n/status – bring the state message to the bottom (without @botname all servers answer)\n/details – package list of the last dry run in the state message\n/approve – approve and install the reported update\n/check – check now (without @botname: all servers)\n/later 1d – snooze reminders (e.g. 12h, 2d)\n/reboot – reboot in 1 minute\n/cancel – cancel a scheduled reboot\n/update – fetch the new twguard version (without @botname: all servers)\n/version – version and mode\n/run – predefined commands and own checks (without @botname: all servers that have some)\n/language de – change the language until the next restart of the bot (without @botname: all servers)\n/mode auto – change the mode until the next restart of the bot (auto or observe; only when addressed)\n/help – this help (without @botname only one server answers, when addressed each one does)\n/keyboard – show the permanent keyboard (/keyboard off: hide it)\n\nThe keyboard “📊 Status”, “🔄 Check all”, “⬆️ Update”, “🏷️ Version”, “❓ Help” applies to all servers.\nThe buttons are in the state message, always the newest message with buttons.',
+    'Befehle. In der Gruppe als Antwort auf eine Nachricht dieses Bots oder mit @botname:\n/status – Zustandsnachricht nach unten holen (ohne @botname antworten alle Server)\n/details – Paketliste des letzten Probelaufs in der Zustandsnachricht\n/approve – gemeldetes Update freigeben und einspielen\n/check – sofort prüfen (ohne @botname: alle Server)\n/later 1d – Erinnerungen aufschieben (z. B. 12h, 2d)\n/reboot – Neustart in 1 Minute\n/cancel – geplanten Neustart abbrechen\n/update – neuen Stand von twguard holen (ohne @botname: alle Server)\n/version – Version und Modus\n/run – vordefinierte Befehle und Prüfungen (ohne @botname: alle Server, die welche haben)\n/language en – Sprache bis zum nächsten Neustart des Bots ändern (ohne @botname: alle Server)\n/mode auto – Modus bis zum nächsten Neustart des Bots ändern (auto oder observe; nur gezielt)\n/help – diese Hilfe (ohne @botname antwortet nur ein Server, gezielt jeder)\n/keyboard – feste Tastatur einblenden (/keyboard off: ausblenden)\n\nDie Tastatur „📊 Status“, „🔄 Alle prüfen“, „⬆️ Update“, „🏷️ Version“, „❓ Hilfe“ gilt für alle Server.\nDie Schaltflächen stehen in der Zustandsnachricht, der jeweils neuesten Nachricht mit Schaltflächen.':
+        'Commands. In a group as a reply to a message from this bot or with @botname:\n/status – bring the state message to the bottom (without @botname all servers answer)\n/details – package list of the last dry run in the state message\n/approve – approve and install the reported update\n/check – check now (without @botname: all servers)\n/later 1d – snooze reminders (e.g. 12h, 2d)\n/reboot – reboot in 1 minute\n/cancel – cancel a scheduled reboot\n/update – fetch the new twguard version (without @botname: all servers)\n/version – version and mode\n/run – predefined commands and checks (without @botname: all servers that have some)\n/language de – change the language until the next restart of the bot (without @botname: all servers)\n/mode auto – change the mode until the next restart of the bot (auto or observe; only when addressed)\n/help – this help (without @botname only one server answers, when addressed each one does)\n/keyboard – show the permanent keyboard (/keyboard off: hide it)\n\nThe keyboard “📊 Status”, “🔄 Check all”, “⬆️ Update”, “🏷️ Version”, “❓ Help” applies to all servers.\nThe buttons are in the state message, always the newest message with buttons.',
 }
 
 EN.update({
@@ -473,10 +473,10 @@ EN.update({
 
 # Eigene Prüfungen und vorab definierte Befehle (jobs)
 EN.update({
-    'Eigene Prüfungen und Befehle sind aus: %s': 'own checks and commands are off: %s',
+    'Vordefinierte Prüfungen und Befehle sind aus: %s': 'predefined checks and commands are off: %s',
     'Schon gestartet, nicht noch einmal ausgeführt.': 'Already started, not run again.',
-    'Eigene Prüfungen und Befehle sind aus: {reason}':
-        'Own checks and commands are off: {reason}',
+    'Vordefinierte Prüfungen und Befehle sind aus: {reason}':
+        'Predefined checks and commands are off: {reason}',
     'nicht nur root kann {path} oder ihr Verzeichnis ändern':
         'not only root can change {path} or its directory',
     'höchstens {n} Einträge':
@@ -497,12 +497,12 @@ EN.update({
         'installing waits: %s',
     'Vorab definierte Befehle':
         'Predefined commands',
-    'vorab definierte Befehle':
-        'predefined commands',
-    '▶️ Befehle':
-        '▶️ Commands',
-    'Eigene Prüfungen':
-        'Own checks',
+    'Erweitert: vordefinierte Befehle und Prüfungen':
+        'Advanced: predefined commands and checks',
+    '🧰 Erweitert':
+        '🧰 Advanced',
+    'Vordefinierte Prüfungen':
+        'Predefined checks',
     'nicht gestartet: {error}':
         'not started: {error}',
     'nach {n} s abgebrochen':
@@ -523,8 +523,8 @@ EN.update({
         'Check “{name}” failed ({outcome})',
     '📋 Ausgabe {name}':
         '📋 Output {name}',
-    '🔎 Eigene Prüfungen ausführen ({n})':
-        '🔎 Run own checks ({n})',
+    '🔎 Vordefinierte Prüfungen ausführen ({n})':
+        '🔎 Run predefined checks ({n})',
     'Abhilfe für „{name}“ ausführen?':
         'Run the fix for “{name}”?',
     '„{name}“ ausführen?':

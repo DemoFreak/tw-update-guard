@@ -4,6 +4,13 @@ Published versions of tw-update-guard. Versions in between were development step
 published version. **Upgrade** notes name what you may have to change by hand; `twguard config-diff` shows which
 values in your `config.toml` differ from the defaults.
 
+## 0.10.25 – 2026-12-20
+
+- The button for predefined commands is called “🧰 Advanced” and also offers “🔎 Run predefined checks” (was
+  “Commands” and “Run own checks”)
+
+**Upgrade:** none.
+
 ## 0.10.24 – 2026-12-20
 
 - Own checks (`[[checks]]`): commands from `config.toml` that run after installing, after service restarts, after

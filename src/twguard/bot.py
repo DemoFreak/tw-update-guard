@@ -90,7 +90,7 @@ HELP = """Befehle. In der Gruppe als Antwort auf eine Nachricht dieses Bots oder
 /cancel – geplanten Neustart abbrechen
 /update – neuen Stand von twguard holen (ohne @botname: alle Server)
 /version – Version und Modus
-/run – vorab definierte Befehle und eigene Prüfungen (ohne @botname: alle Server, die welche haben)
+/run – vordefinierte Befehle und Prüfungen (ohne @botname: alle Server, die welche haben)
 /language en – Sprache bis zum nächsten Neustart des Bots ändern (ohne @botname: alle Server)
 /mode auto – Modus bis zum nächsten Neustart des Bots ändern (auto oder observe; nur gezielt)
 /help – diese Hilfe (ohne @botname antwortet nur ein Server, gezielt jeder)
@@ -275,7 +275,7 @@ class Bot:
 
     def startup(self) -> None:
         if self.cfg.jobs_error:
-            log.warning(tr("Eigene Prüfungen und Befehle sind aus: %s"), self.cfg.jobs_error)
+            log.warning(tr("Vordefinierte Prüfungen und Befehle sind aus: %s"), self.cfg.jobs_error)
         self._set_menu()
         with state.locked(self.cfg.state_dir) as st:
             # Eine mit /language gewählte Sprache und ein mit /mode gewählter Modus gelten nur bis zum Neustart
@@ -1588,12 +1588,12 @@ class Bot:
                        or bool(st.panel.get("view")) and now - st.panel.get("view_at", 0) < READING_SECONDS)
             due = bool(st.checks_due) and now >= st.checks_due and not reading
         if due:
-            self.run_job("checks", "*", tr("Eigene Prüfungen"))
+            self.run_job("checks", "*", tr("Vordefinierte Prüfungen"))
 
     def cmd_run(self, args: list[str], addressed: bool = False) -> Out | None:
         """Die definierten Befehle zeigen. Argumente zählen nicht: Was läuft, steht nur in der Konfiguration."""
         if self.cfg.jobs_error:
-            return Out(tr("Eigene Prüfungen und Befehle sind aus: {reason}", reason=escape(clip(self.cfg.jobs_error, 400))), ttl=LONG)
+            return Out(tr("Vordefinierte Prüfungen und Befehle sind aus: {reason}", reason=escape(clip(self.cfg.jobs_error, 400))), ttl=LONG)
         if not self.cfg.commands and not self.cfg.checks:
             return Out(tr("Hier sind keine Befehle definiert ([[commands]] in config.toml)."), ttl=SHORT) if addressed else None
         self.pump(resend=True, view="commands")
@@ -1619,7 +1619,7 @@ class Bot:
             self._answer(cq, tr("Dieser Eintrag steht nicht mehr so in der Konfiguration."), alert=True)
             self.pump(view="")
             return False
-        name = entry.name if entry else tr("Eigene Prüfungen")
+        name = entry.name if entry else tr("Vordefinierte Prüfungen")
         error = self.run_job(kind, key, name, by=user_name(cq.get("from") or {}))
         self._answer(cq, error or tr("{name} läuft …", name=name), alert=bool(error))
         if not error:

@@ -160,7 +160,7 @@ def work(cfg: Config, job: dict) -> None:
             if job.get("by"):  # von Hand: das Ergebnis zeigen, auch wenn alles in Ordnung ist
                 lines = [f"{'✅' if passed(r) else '🔴'} {c.name}" + ("" if passed(r) else f": {outcome(r)}")
                          for c, r in failures]
-                last = {"name": checks[0].name if len(checks) == 1 else tr("Eigene Prüfungen"),
+                last = {"name": checks[0].name if len(checks) == 1 else tr("Vordefinierte Prüfungen"),
                         "rc": 0 if all(passed(r) for _, r in failures) else 1, "error": "",
                         "seconds": sum(r["seconds"] for _, r in failures), "output": "\n".join(lines)}
                 if fixed:

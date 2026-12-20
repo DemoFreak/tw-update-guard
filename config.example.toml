@@ -90,7 +90,7 @@ exclude = ["dbus*", "systemd-*", "user@*", "getty@*", "serial-getty@*", "display
 # reports it). Services that use a database without telling systemd (After=) then find it running.
 first = ["mariadb*", "mysql*", "postgresql*", "redis*", "memcached*"]
 
-# Own checks: run after every installation, after service restarts, after package changes from outside
+# Predefined checks: run after every installation, after service restarts, after package changes from outside
 # and after booting. Exit code 0 = fine; otherwise the state message shows a hint with the output.
 # command: a list, starting with the program as an absolute path; no shell (no pipes, no variables).
 # fix (optional): a remedy, offered as a button with a confirmation; never run automatically.
