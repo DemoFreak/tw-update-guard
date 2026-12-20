@@ -99,8 +99,6 @@ EN = {
     "Die Freigabe galt einem älteren Stand und ist verfallen.": "The approval was for an older state and has expired.",
     "(Unterschied nicht darstellbar, siehe Journal)": "(difference cannot be shown, see the journal)",
     "zypper dup endete mit Exit-Code {rc}:\n{tail}": "zypper dup ended with exit code {rc}:\n{tail}",
-    "Dienste werden neu gestartet, das Einspielen wartet": "services are being restarted, installation is waiting",
-    "Neustart von Diensten läuft noch, nichts eingespielt": "service restart still running, nothing installed",
     "Paketverwaltung belegt durch %s, warte": "package management locked by %s, waiting",
     "Gerade nicht möglich: {reason}. Bitte danach erneut.": "Not possible right now: {reason}. Please try again afterwards.",
     "Nichts eingespielt: {reason}. Der nächste Prüflauf versucht es erneut.":
@@ -387,8 +385,6 @@ then write /start@botname in the group again and repeat twguard telegram-ids."""
     'Ausstehend: {plan}': 'Pending: {plan}',
     'Bitte per SSH nachsehen (journalctl -u twguard-check), danach „Behoben“.':
         'Please check via SSH (journalctl -u twguard-check), then press "Fixed".',
-    'Der Neustart von Diensten läuft noch, das Update wurde nicht eingespielt. Der nächste Prüflauf versucht es erneut.':
-        'Services are still restarting, the update was not installed. The next check will try again.',
     'Die vorige Freigabe ist verfallen.': 'The previous approval has expired.',
     'Diese Nachricht ist veraltet, nichts ausgeführt. Der aktuelle Stand steht jetzt ganz unten.':
         'This message is outdated, nothing was done. The current state is now at the bottom.',
@@ -447,7 +443,6 @@ then write /start@botname in the group again and repeat twguard telegram-ids."""
         '{n} packages would be routine and installed, but not in observation mode.',
     '{title}: als behoben quittiert.': '{title}: marked as fixed.',
     '↓ veraltet, der aktuelle Stand steht weiter unten (/status)': '↓ outdated, the current state is further down (/status)',
-    '⏳ Einspielen wartet, bis die Dienste neu gestartet sind': '⏳ Installing waits until the services have restarted',
     '⏳ Freigegeben, Prüfung und Einspielen starten …': '⏳ Approved, check and installation starting …',
     '⏳ Prüfung wartet auf die Paketverwaltung: {holder}': '⏳ Check waits for package management: {holder}',
     '⏳ Spielt ein: {summary}': '⏳ Installing: {summary}',
@@ -460,8 +455,8 @@ then write /start@botname in the group again and repeat twguard telegram-ids."""
     '🔄 Prüfung läuft: Probelauf': '🔄 Check running: dry run',
     '🔄 Prüfung läuft: Repos auffrischen': '🔄 Check running: refreshing repos',
     '🔄 Prüfung startet …': '🔄 Check starting …',
-    'Befehle. In der Gruppe als Antwort auf eine Nachricht dieses Bots oder mit @botname:\n/status – Zustandsnachricht nach unten holen (ohne @botname antworten alle Server)\n/details – Paketliste des letzten Probelaufs in der Zustandsnachricht\n/approve – gemeldetes Update freigeben und einspielen\n/check – sofort prüfen (ohne @botname: alle Server)\n/later 1d – Erinnerungen aufschieben (z. B. 12h, 2d)\n/reboot – Neustart in 1 Minute\n/cancel – geplanten Neustart abbrechen\n/update – neuen Stand von twguard holen (ohne @botname: alle Server)\n/version – Version und Modus\n/language en – Sprache bis zum nächsten Neustart des Bots ändern (ohne @botname: alle Server)\n/mode auto – Modus bis zum nächsten Neustart des Bots ändern (auto oder observe; nur gezielt)\n/help – diese Hilfe (ohne @botname antwortet nur ein Server, gezielt jeder)\n/keyboard – feste Tastatur einblenden (/keyboard off: ausblenden)\n\nDie Tastatur „📊 Status“, „🔄 Alle prüfen“, „⬆️ Update“, „🏷️ Version“, „❓ Hilfe“ gilt für alle Server.\nDie Schaltflächen stehen in der Zustandsnachricht, der jeweils neuesten Nachricht mit Schaltflächen.':
-        'Commands. In a group as a reply to a message from this bot or with @botname:\n/status – bring the state message to the bottom (without @botname all servers answer)\n/details – package list of the last dry run in the state message\n/approve – approve and install the reported update\n/check – check now (without @botname: all servers)\n/later 1d – snooze reminders (e.g. 12h, 2d)\n/reboot – reboot in 1 minute\n/cancel – cancel a scheduled reboot\n/update – fetch the new twguard version (without @botname: all servers)\n/version – version and mode\n/language de – change the language until the next restart of the bot (without @botname: all servers)\n/mode auto – change the mode until the next restart of the bot (auto or observe; only when addressed)\n/help – this help (without @botname only one server answers, when addressed each one does)\n/keyboard – show the permanent keyboard (/keyboard off: hide it)\n\nThe keyboard “📊 Status”, “🔄 Check all”, “⬆️ Update”, “🏷️ Version”, “❓ Help” applies to all servers.\nThe buttons are in the state message, always the newest message with buttons.',
+    'Befehle. In der Gruppe als Antwort auf eine Nachricht dieses Bots oder mit @botname:\n/status – Zustandsnachricht nach unten holen (ohne @botname antworten alle Server)\n/details – Paketliste des letzten Probelaufs in der Zustandsnachricht\n/approve – gemeldetes Update freigeben und einspielen\n/check – sofort prüfen (ohne @botname: alle Server)\n/later 1d – Erinnerungen aufschieben (z. B. 12h, 2d)\n/reboot – Neustart in 1 Minute\n/cancel – geplanten Neustart abbrechen\n/update – neuen Stand von twguard holen (ohne @botname: alle Server)\n/version – Version und Modus\n/run – vorab definierte Befehle und eigene Prüfungen (ohne @botname: alle Server, die welche haben)\n/language en – Sprache bis zum nächsten Neustart des Bots ändern (ohne @botname: alle Server)\n/mode auto – Modus bis zum nächsten Neustart des Bots ändern (auto oder observe; nur gezielt)\n/help – diese Hilfe (ohne @botname antwortet nur ein Server, gezielt jeder)\n/keyboard – feste Tastatur einblenden (/keyboard off: ausblenden)\n\nDie Tastatur „📊 Status“, „🔄 Alle prüfen“, „⬆️ Update“, „🏷️ Version“, „❓ Hilfe“ gilt für alle Server.\nDie Schaltflächen stehen in der Zustandsnachricht, der jeweils neuesten Nachricht mit Schaltflächen.':
+        'Commands. In a group as a reply to a message from this bot or with @botname:\n/status – bring the state message to the bottom (without @botname all servers answer)\n/details – package list of the last dry run in the state message\n/approve – approve and install the reported update\n/check – check now (without @botname: all servers)\n/later 1d – snooze reminders (e.g. 12h, 2d)\n/reboot – reboot in 1 minute\n/cancel – cancel a scheduled reboot\n/update – fetch the new twguard version (without @botname: all servers)\n/version – version and mode\n/run – predefined commands and own checks (without @botname: all servers that have some)\n/language de – change the language until the next restart of the bot (without @botname: all servers)\n/mode auto – change the mode until the next restart of the bot (auto or observe; only when addressed)\n/help – this help (without @botname only one server answers, when addressed each one does)\n/keyboard – show the permanent keyboard (/keyboard off: hide it)\n\nThe keyboard “📊 Status”, “🔄 Check all”, “⬆️ Update”, “🏷️ Version”, “❓ Help” applies to all servers.\nThe buttons are in the state message, always the newest message with buttons.',
 }
 
 EN.update({
@@ -474,6 +469,120 @@ EN.update({
     "Diese Updates diesmal einspielen?": "Install these updates this time?",
     "✖️ Abbrechen": "✖️ Cancel",
     "✅ Ja, einspielen": "✅ Yes, install",
+})
+
+# Eigene Prüfungen und vorab definierte Befehle (jobs)
+EN.update({
+    'Eigene Prüfungen und Befehle sind aus: %s': 'own checks and commands are off: %s',
+    'Schon gestartet, nicht noch einmal ausgeführt.': 'Already started, not run again.',
+    'Eigene Prüfungen und Befehle sind aus: {reason}':
+        'Own checks and commands are off: {reason}',
+    'nicht nur root kann {path} oder ihr Verzeichnis ändern':
+        'not only root can change {path} or its directory',
+    'höchstens {n} Einträge':
+        'at most {n} entries',
+    'timeout aller Prüfungen zusammen höchstens {n}':
+        'timeout of all checks together at most {n}',
+    'Prozess {pid} lässt sich nicht beenden':
+        'process {pid} cannot be ended',
+    '📄 Letztes Ergebnis':
+        '📄 Last result',
+    '{name}: unterbrochen, Ergebnis unbekannt.':
+        '{name}: interrupted, result unknown.',
+    '⏳ Einspielen wartet: {reason}':
+        '⏳ Installing waits: {reason}',
+    'Läuft: {name}':
+        'Running: {name}',
+    'das Einspielen wartet: %s':
+        'installing waits: %s',
+    'Vorab definierte Befehle':
+        'Predefined commands',
+    'vorab definierte Befehle':
+        'predefined commands',
+    '▶️ Befehle':
+        '▶️ Commands',
+    'Eigene Prüfungen':
+        'Own checks',
+    'nicht gestartet: {error}':
+        'not started: {error}',
+    'nach {n} s abgebrochen':
+        'aborted after {n} s',
+    'abgebrochen, zu viel Ausgabe':
+        'aborted, too much output',
+    'Prüfung %s: %s':
+        'check %s: %s',
+    'Befehl %s: %s nach %s s':
+        'command %s: %s after %s s',
+    'Abhilfe für %s: %s nach %s s':
+        'fix for %s: %s after %s s',
+    'Auftrag fehlgeschlagen':
+        'job failed',
+    '{name} läuft noch':
+        '{name} is still running',
+    'Prüfung „{name}“ fehlgeschlagen ({outcome})':
+        'Check “{name}” failed ({outcome})',
+    '📋 Ausgabe {name}':
+        '📋 Output {name}',
+    '🔎 Eigene Prüfungen ausführen ({n})':
+        '🔎 Run own checks ({n})',
+    'Abhilfe für „{name}“ ausführen?':
+        'Run the fix for “{name}”?',
+    '„{name}“ ausführen?':
+        'Run “{name}”?',
+    '✅ Ja, ausführen':
+        '✅ Yes, run',
+    'Geprüft {when}, fehlgeschlagen seit {since}':
+        'Checked {when}, failing since {since}',
+    '(keine Ausgabe)':
+        '(no output)',
+    '🛠 Abhilfe ausführen …':
+        '🛠 Run the fix …',
+    '🔄 Erneut prüfen':
+        '🔄 Check again',
+    'Abhilfe für „{name}“':
+        'Fix for “{name}”',
+    '{when}, {seconds} s, gestartet von {name}':
+        '{when}, {seconds} s, started by {name}',
+    'Prüfung danach: {result}':
+        'Check afterwards: {result}',
+    'nichts offen, aber Hinweise auf Probleme':
+        'nothing open, but hints at problems',
+    '%s „%s“ gestartet von %s':
+        '%s “%s” started by %s',
+    'Abhilfe':
+        'fix',
+    'Befehl':
+        'command',
+    'Prüfung':
+        'check',
+    '%s: unterbrochen, Ergebnis unbekannt':
+        '%s: interrupted, result unknown',
+    'Das war sehr schnell. Bitte lesen und noch einmal bestätigen.':
+        'That was very quick. Please read and confirm again.',
+    'Hier sind keine Befehle definiert ([[commands]] in config.toml).':
+        'No commands are defined here ([[commands]] in config.toml).',
+    'Dieser Eintrag steht nicht mehr so in der Konfiguration.':
+        'This entry is no longer in the configuration as shown.',
+    '{name} läuft …':
+        '{name} is running …',
+    'Die Rückfrage ist abgelaufen, nichts ausgeführt.':
+        'The confirmation has expired, nothing was run.',
+    'Prüfung %s als unkritisch ausgeblendet':
+        'check %s hidden as harmless',
+    '{path}: [[{section}]] {name}: {problem}':
+        '{path}: [[{section}]] {name}: {problem}',
+    'muss mit doppelten Klammern stehen':
+        'must be written with double brackets',
+    'name fehlt oder ist länger als {n} Zeichen':
+        'name is missing or longer than {n} characters',
+    'name ist doppelt':
+        'name is used twice',
+    '{key} muss eine Liste sein, zuerst das Programm mit absolutem Pfad':
+        '{key} must be a list, starting with the program as an absolute path',
+    '{key} muss zwischen 1 und {n} liegen':
+        '{key} must be between 1 and {n}',
+    'confirm muss true oder false sein':
+        'confirm must be true or false',
 })
 
 TRANSLATIONS = {"de": {}, "en": EN}

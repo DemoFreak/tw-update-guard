@@ -16,12 +16,13 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import time
 from dataclasses import dataclass
 from html import escape, unescape
 from typing import Sequence
 
-from . import busy, details
+from . import busy, details, jobs, state
 from .config import Config
 from .i18n import tr, trn
 from .notify import (ICONS, UNVERIFIED, clip, ladder_for, level, lingering_line, mode_value, service_buttons,
@@ -74,6 +75,18 @@ def clip_escaped(plain: str, limit: int) -> str:
     if "\n" in cut:
         cut = cut.rsplit("\n", 1)[0]
     return re.sub(r"&[^;\s]*$", "", cut) + "\n…"
+
+
+def clip_tail(plain: str, limit: int) -> str:
+    """Wie `clip_escaped`, behält aber das Ende: Dort steht bei Befehlen meist die Ursache."""
+    text = escape(plain)
+    if len(text) <= limit:
+        return text
+    cut = text[-(limit - 2):]
+    newline = cut.find("\n")
+    # An einer nahen Zeilengrenze, sonst ohne den Rest eines angeschnittenen Entity
+    cut = cut[newline + 1:] if 0 <= newline < 300 else re.sub(r"^[#\w]{0,5};", "", cut)
+    return "…\n" + cut
 
 
 def line(host: str, icon: str, text: str) -> str:
@@ -135,7 +148,7 @@ CHECK_PHASES = {
     "refresh": lambda d: tr("🔄 Prüfung läuft: Repos auffrischen"),
     "dry-run": lambda d: tr("🔄 Prüfung läuft: Probelauf"),
     "wait-zypp": lambda d: tr("⏳ Prüfung wartet auf die Paketverwaltung: {holder}", holder=escape(d)),
-    "wait-restart": lambda d: tr("⏳ Einspielen wartet, bis die Dienste neu gestartet sind"),
+    "wait-restart": lambda d: tr("⏳ Einspielen wartet: {reason}", reason=escape(d)),
     "apply": lambda d: tr("⏳ Spielt ein: {summary}", summary=escape(d)),
 }
 
@@ -163,6 +176,8 @@ def _running_lines(st: State) -> list[str]:
                         "Bot. Meldet er sich nicht oder schlägt die Installation fehl, wird die ursprüngliche Version "
                         "wiederhergestellt.", commit=escape(request.get("label") or request.get("commit", "")[:12]),
                         seconds=request.get("wait", 90)))
+    if state.alive(st.job):
+        lines.append("⚙️ " + tr("Läuft: {name}", name=escape(st.job.get("name", ""))))
     if st.shutdown:
         lines.append(("🔁 " if shutdown_planned(st) else "❔ ") + busy.planned_text(st.shutdown))
     # Der eigene Prüflauf steht schon mit seiner Phase da; als „belegt“ wirkte er, als warte er auf sich selbst
@@ -183,6 +198,10 @@ def _hint_lines(cfg: Config, st: State, configured_mode: str) -> list[str]:
               ("⚠️ " + tr("{service} schreibt seit dem Neustart Fehler ({after} in {seconds} s, davor {before})",
                           service=escape(name), after=s.get("after", 0), seconds=s.get("seconds", 0),
                           before=s.get("before", 0))) for name, s in st.restart_suspects.items()]
+    lines += ["🔴 " + tr("Prüfung „{name}“ fehlgeschlagen ({outcome})", name=escape(f["name"]),
+                          outcome=escape(clip(jobs.outcome(f), 200))) for f in st.check_failures.values()]
+    if cfg.jobs_error:
+        lines.append("⚠️ " + tr("Eigene Prüfungen und Befehle sind aus: {reason}", reason=escape(clip(cfg.jobs_error, 400))))
     if cfg.mode != configured_mode:
         lines.append("⚙️ " + tr("Modus {mode} bis zum nächsten Neustart des Bots, in der Konfiguration {configured}.",
                                mode=mode_value(cfg.mode), configured=mode_value(configured_mode)))
@@ -201,7 +220,7 @@ def _offer_lines(st: State) -> list[str]:
                n=len(commits), commit=escape(offer.get("running", ""))), f"<pre>{escape(clip(shown, 800))}</pre>"]
 
 
-def _buttons(st: State, now: float) -> Buttons:
+def _buttons(cfg: Config, st: State, now: float) -> Buttons:
     """Schaltflächen aller offenen Punkte; jede gehört zu dieser einen Nachricht."""
     rows: Buttons = []
     plan = pending_plan(st)
@@ -217,6 +236,7 @@ def _buttons(st: State, now: float) -> Buttons:
     rows += [[(tr("🔁 {service} erneut neu starten", service=name), f"restart:{name}"), (tr("📋 Log-Details {service}", service=name), f"unit:{name}")]
              for name in st.restart_suspects
              if len(f"restart:{name}".encode()) <= 64 and name not in st.restart_services]  # sonst doppelt (R8)
+    rows += [[(tr("📋 Ausgabe {name}", name=f["name"]), f"failed:{k}")] for k, f in st.check_failures.items()]
     if "apply-failed" in st.issues:
         rows.append([(tr("✅ Behoben"), "resolved:apply-failed")])
     if st.update_offer:
@@ -224,6 +244,8 @@ def _buttons(st: State, now: float) -> Buttons:
     general = [(tr("🔄 Jetzt prüfen"), "check")]
     if not plan and (st.last_plan.get("rows") or st.last_plan.get("problems")):
         general.append(("📋 Details", "details"))
+    if cfg.commands or cfg.checks:
+        general.append((tr("▶️ Befehle"), "commands"))
     if st.issues:
         # Nur, wenn es etwas bewirkt: Ein Punkt würde noch erinnern (nicht schon still, nicht durch einen geplanten
         # Neustart ersetzt). Name sagt, was er tut (Hannes: „1 Tag später“ war unklar)
@@ -239,13 +261,15 @@ def _buttons(st: State, now: float) -> Buttons:
     return [row for row in shown if row] + [general[i:i + 2] for i in range(0, len(general), 2)]
 
 
-def _head(host: str, st: State, now: float, briefing: bool) -> str:
-    host = f"<b>{escape(host)}</b>"
+def _head(cfg: Config, st: State, now: float, briefing: bool) -> str:
+    host = f"<b>{escape(cfg.hostname)}</b>"
     if st.issues:
         count = trn("{n} offener Punkt", "{n} offene Punkte", len(st.issues))
         return f"{'☀️' if briefing else '⚠️'} {host}: {count}"
     if pending_plan(st):  # ohne offene Punkte nur noch der beobachtete Plan
         return f"{'☀️' if briefing else '👀'} {host}: " + tr("Updates ausstehend (Beobachtungsmodus)")
+    if st.check_failures or st.restart_suspects or cfg.jobs_error:
+        return f"{'☀️' if briefing else '⚠️'} {host}: " + tr("nichts offen, aber Hinweise auf Probleme")
     # Ohne Auskunft von zypper ist „nichts offen“ keine Entwarnung
     icon = "☀️" if briefing else "❔" if st.unverified else "✅"
     return f"{icon} {host}: " + (tr("alles in Ordnung") if briefing else tr("nichts offen"))
@@ -263,7 +287,7 @@ def render(cfg: Config, st: State, now: float, configured_mode: str = "", kernel
            due: Sequence[Issue] = (), briefing: bool = False, view: str = "") -> Panel:
     """Die Zustandsnachricht; `due` sind die fälligen Erinnerungen, `view` z. B. "details:name:2"."""
     configured_mode = configured_mode or cfg.mode
-    head = [_head(cfg.hostname, st, now, briefing)]
+    head = [_head(cfg, st, now, briefing)]
     if due:
         head.append("🔔 " + tr("Erinnerung: {titles}", titles=", ".join(title(i.kind) for i in due)))
     # Abschnitte als (vollständig, kurz); jede Zeile ist für sich abgeschlossenes HTML
@@ -287,7 +311,7 @@ def render(cfg: Config, st: State, now: float, configured_mode: str = "", kernel
             blocks.append((block, [clip_line(entry) for entry in block[:4]]))
     footer = _footer(cfg, st, kernel, booted)
     body = _fit(head, blocks, TEXT_LIMIT - len(footer) - 60)
-    buttons = _buttons(st, now)
+    buttons = _buttons(cfg, st, now)
     overview = _digest(body + footer, buttons)
     if view.startswith("details"):
         text, buttons = details_page(cfg.hostname, st, view.partition(":")[2])
@@ -295,6 +319,7 @@ def render(cfg: Config, st: State, now: float, configured_mode: str = "", kernel
     confirm = confirm_page(cfg.hostname, st, view.partition(":")[2]) if view.startswith("confirm:") else None
     confirm = confirm or (unit_page(cfg.hostname, st, view.partition(":")[2]) if view.startswith("unit:") else None)
     confirm = confirm or (services_page(cfg.hostname, st) if view == "services" else None)
+    confirm = confirm or jobs_page(cfg, st, view)
     if confirm:
         text, buttons = confirm
         return Panel(f"{text}\n\n<i>{tr('Stand {when}', when=stamp(now))}</i>", buttons, _digest(text, buttons), overview)
@@ -349,6 +374,69 @@ def confirm_page(host: str, st: State, fingerprint: str) -> tuple[str, Buttons] 
     lines = [f"❓ <b>{escape(host)}</b>: {question}", "", *_plan_lines(plan, st.snapshots)]
     row = [(tr("✖️ Abbrechen"), "back"), (tr("✅ Ja, einspielen"), f"confirm:{fingerprint}")]
     return "\n".join(lines), [[button for button in row if busy.allowed(button[1], st)]]
+
+
+def jobs_page(cfg: Config, st: State, view: str) -> tuple[str, Buttons] | None:
+    """Ansichten der eigenen Prüfungen und Befehle; None, wenn `view` keine davon ist oder nicht mehr gilt.
+
+    "commands": Liste; "ask:<art>:<kennung>": Rückfrage; "failed:<kennung>": Ausgabe einer fehlgeschlagenen Prüfung;
+    "result": letztes von Hand gestartetes. Die Befehle selbst stehen mit in der Rückfrage: man sieht, was läuft.
+    """
+    kind, _, arg = view.partition(":")
+    host = f"<b>{escape(cfg.hostname)}</b>"
+    back = (tr("◀️ Zurück"), "back")
+    rows: Buttons = []
+    if kind == "commands" and (cfg.commands or cfg.checks):
+        text = f"▶️ {host}: " + tr("vorab definierte Befehle")
+        single = [(f"▶️ {c.name}", f"run:{jobs.key(c)}") for c in cfg.commands]
+        rows = [single[i:i + 2] for i in range(0, len(single), 2)]
+        if cfg.checks:
+            rows.append([(tr("🔎 Eigene Prüfungen ausführen ({n})", n=len(cfg.checks)), "recheck:*")])
+        if st.last_run:
+            rows.append([(tr("📄 Letztes Ergebnis"), "result")])
+        rows.append([back])
+    elif kind == "ask":
+        what, _, wanted = arg.partition(":")
+        entry = jobs.find(cfg.checks if what == "fix" else cfg.commands, wanted)
+        if entry is None or what == "fix" and not entry.fix:
+            return None
+        command = entry.fix if what == "fix" else entry.command
+        question = tr("Abhilfe für „{name}“ ausführen?", name=escape(entry.name)) if what == "fix" else tr(
+            "„{name}“ ausführen?", name=escape(entry.name))
+        text = f"❓ {host}: {question}\n<pre>{clip_escaped(shlex.join(command), 1000)}</pre>"
+        # Anders als bei der Freigabe kann „Ja“ unter dem Startknopf liegen; gegen den Doppeltipp hilft CONFIRM_MIN (F45)
+        rows = [[(tr("✖️ Abbrechen"), "back"), (tr("✅ Ja, ausführen"), f"go:{what}:{wanted}")]]
+    elif kind == "failed":
+        failure = st.check_failures.get(arg)
+        if failure is None:
+            return None
+        text = (f"🔴 {host} · {escape(failure['name'])}: {escape(clip(jobs.outcome(failure), 200))}\n"
+                + tr("Geprüft {when}, fehlgeschlagen seit {since}", when=stamp(failure["at"]), since=stamp(failure["since"]))
+                + f"\n<pre>{clip_tail(failure.get('output') or tr('(keine Ausgabe)'), 3000)}</pre>")
+        check = jobs.find(cfg.checks, arg)
+        if check and check.fix:
+            rows.append([(tr("🛠 Abhilfe ausführen …"), f"ask:fix:{arg}")])
+        if check:
+            rows.append([(tr("🔄 Erneut prüfen"), f"recheck:{arg}")])
+        rows.append([(tr("✅ Unkritisch, Hinweis ausblenden"), f"hush:{arg}")])
+        rows.append([back])
+    elif kind == "result" and st.last_run:
+        run = st.last_run
+        icon = "✅" if jobs.passed(run) else "🔴"
+        what = tr("Abhilfe für „{name}“", name=escape(run["name"])) if run.get("kind") == "fix" else escape(run["name"])
+        text = f"{icon} {host} · {what}"
+        if run.get("kind") != "checks":
+            text += f": {escape(clip(jobs.outcome(run), 200))}"
+        text += "\n" + tr("{when}, {seconds} s, gestartet von {name}", when=stamp(run["at"]),
+                         seconds=round(run.get("seconds", 0), 1), name=escape(run.get("by", "")))
+        if run.get("after"):
+            text += "\n" + tr("Prüfung danach: {result}", result=escape(clip(run["after"], 300)))
+        text += f"\n<pre>{clip_tail(run.get('output') or tr('(keine Ausgabe)'), 2800)}</pre>"
+        rows = [[(tr("▶️ Befehle"), "commands"), back]] if cfg.commands or cfg.checks else [[back]]
+    else:
+        return None
+    shown = ([button for button in row if busy.allowed(button[1], st)] for row in rows)
+    return text, [row for row in shown if row]
 
 
 def services_page(host: str, st: State) -> tuple[str, Buttons] | None:

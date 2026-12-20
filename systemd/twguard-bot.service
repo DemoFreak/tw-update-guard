@@ -8,6 +8,8 @@ Type=simple
 ExecStart=/usr/local/sbin/twguard bot
 Restart=always
 RestartSec=30
+# Was ein eigener Befehl ([[commands]], fix) im Hintergrund zurücklässt, darf das Beenden nicht verzögern
+KillMode=mixed
 
 [Install]
 WantedBy=multi-user.target

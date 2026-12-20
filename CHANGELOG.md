@@ -4,6 +4,20 @@ Published versions of tw-update-guard. Versions in between were development step
 published version. **Upgrade** notes name what you may have to change by hand; `twguard config-diff` shows which
 values in your `config.toml` differ from the defaults.
 
+## 0.10.24 – 2026-12-20
+
+- Own checks (`[[checks]]`): commands from `config.toml` that run after installing, after service restarts, after
+  package changes from outside and after booting. If one fails, the state message shows a hint and comes once with
+  sound (the daily briefing too, as long as it fails); the button opens the output, with “Check again” and, if a `fix` is defined, “Run the fix …” with a
+  confirmation. Nothing is fixed automatically
+- Predefined commands (`[[commands]]`): `/run` or the button “Commands” lists them; the result appears in the chat.
+  With a confirmation that shows the command line, except for entries with `confirm = false`
+- Both run only what is in `config.toml` (a list, no shell, no arguments from the chat), and only if nobody but root
+  can change that file. One at a time, never during an installation or a restart. A mistake in these entries only
+  turns off this feature, not twguard
+
+**Upgrade:** none. Without `[[checks]]` and `[[commands]]` nothing changes.
+
 ## 0.10.23 – 2026-12-17
 
 - Way back via snapper: if snapper takes a snapshot before installing, the approval says so; after installing,

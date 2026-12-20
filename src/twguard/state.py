@@ -103,6 +103,18 @@ class State:
     snapshots: bool = False
     # Snapshot vor dem letzten eigenen Einspielen {"number", "at"}; gilt bis zum nächsten Boot
     last_snapshot: dict = field(default_factory=dict)
+    # Eigene Prüfungen und Befehle (jobs): laufender Auftrag {"id", "kind", "key", "name", "by", "pid", "boot", "at"},
+    # kind ist "checks", "fix" oder "command"; "by" leer heißt ungefragt (nach Paketänderung, Neustart, Boot)
+    job: dict = field(default_factory=dict)
+    # Vom Hintergrund für den Bot: es gibt etwas zu zeigen {"view", "alert", "at"}; "alert" sind die Kennungen
+    # fehlgeschlagener Prüfungen, für die der Ton noch aussteht
+    job_report: dict = field(default_factory=dict)
+    # Zeitpunkt, ab dem die eigenen Prüfungen ungefragt laufen sollen; 0 = nichts vorgemerkt
+    checks_due: float = 0.0
+    # Fehlgeschlagene Prüfungen: Kennung → {"name", "rc", "error", "output", "seconds", "at", "since"}
+    check_failures: dict = field(default_factory=dict)
+    # Letztes Ergebnis eines von Hand gestarteten Auftrags, für die Ansicht "result"
+    last_run: dict = field(default_factory=dict)
     # Ereignisse, die noch zugestellt werden müssen, je {"id", "chat_id", "message_id", "at", "text", "loud"}
     # (panel.event). chat_id und message_id (None) nur, damit eine zurückgerollte Version 0.9 sie zustellt
     outbox: list = field(default_factory=list)

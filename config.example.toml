@@ -77,7 +77,7 @@ stale_after_hours = 72
 # Daily summary per server, also when all is well (sign of life).
 # Time up to 18:00; if the bot was off at that time, it comes up to 6 hours later. "" = off
 at = "08:00"
-# Silent as long as nothing is open
+# Silent as long as nothing is open and no own check fails
 silent = true
 
 [services]
@@ -89,6 +89,30 @@ exclude = ["dbus*", "systemd-*", "user@*", "getty@*", "serial-getty@*", "display
 # Restarted first; the others follow once these are restarted (also if one failed: the result
 # reports it). Services that use a database without telling systemd (After=) then find it running.
 first = ["mariadb*", "mysql*", "postgresql*", "redis*", "memcached*"]
+
+# Own checks: run after every installation, after service restarts, after package changes from outside
+# and after booting. Exit code 0 = fine; otherwise the state message shows a hint with the output.
+# command: a list, starting with the program as an absolute path; no shell (no pipes, no variables).
+# fix (optional): a remedy, offered as a button with a confirmation; never run automatically.
+# Changes apply after: systemctl restart twguard-bot
+# timeout (default 20), fix_timeout (default 60): seconds, 1 to 600; the timeouts of all checks together at most 600. Up to 30
+# checks and 30 commands. twguard runs these entries as root and ignores all of them
+# if anyone but root can change this file or its directory.
+# [[checks]]
+# name = "Apache configuration"
+# command = ["/usr/sbin/apachectl", "-t"]
+# fix = ["/usr/bin/systemctl", "restart", "apache2"]
+# timeout = 20
+# fix_timeout = 60
+
+# Predefined commands: /run shows them as buttons, the result appears in the chat.
+# Skip the confirmation (confirm = false) only for commands that change nothing.
+# [[commands]]
+# name = "Disk space"
+# command = ["/usr/bin/df", "-h"]
+# timeout = 60
+# confirm = false
+# (timeout defaults to 60 seconds, confirm to true)
 
 [update]
 # Git working copy of tw-update-guard on this server; /update fetches the new

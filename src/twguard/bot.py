@@ -13,15 +13,17 @@ import logging
 import os
 import re
 import subprocess
+import threading
 import time
+import uuid
 from dataclasses import dataclass
 from html import escape
 from pathlib import Path
 
-from . import COMMIT, busy, details, messages, ota, panel, restarts, state, zypper
+from . import COMMIT, busy, details, jobs, messages, ota, panel, restarts, state, zypper
 from .config import MODES, Config
 from .i18n import EN, LANGUAGES, current, set_language, tr, trn
-from .notify import adopt_migration, clip, due_issues, fmt_age, issue_identity, minutes_of_day, mode_value, note_reminded, title
+from .notify import adopt_migration, clip, due_issues, fmt_age, in_quiet_hours, issue_identity, minutes_of_day, mode_value, note_reminded, title
 from .telegram import Buttons, Telegram, TelegramError
 
 log = logging.getLogger(__name__)
@@ -41,6 +43,15 @@ VIEW_MAX = 900
 CONFIRM_SECONDS = 60
 # So lange bleibt der Hinweis auf einen Dienst stehen, der nach dem Neustart Fehler schreibt
 SUSPECT_MAX = 24 * 3600
+# Eigene Prüfungen nach einer Paketänderung von außen (weitere folgen oft gleich) und nach dem Boot (Dienste starten noch)
+EXTERNAL_DELAY = 60
+BOOT_DELAY = 180
+# So lange nach dem Öffnen einer Ansicht keine ungefragte Prüfung starten
+READING_SECONDS = 120
+# „Ja, ausführen“ gilt erst so lange nach der Rückfrage: Es liegt je nach Liste dort, wo eben der Startknopf war (F45)
+CONFIRM_MIN = 2
+# So lange auf das Ende eines eigenen Befehls warten, bevor „Läuft“ erscheint
+QUICK_SECONDS = 1.5
 # Nach so langer Zeit sendet der Bot seine Tastatur-Nachricht still neu und löscht die alte. Telegram-Clients
 # verlieren eine ältere feste Tastatur in Gruppen mit mehreren Bots (beobachtet erst auf dem Desktop, dann auch auf
 # dem Telefon, obwohl die Nachricht noch stand); eine junge Nachricht lässt sich zudem immer löschen (< 48 h)
@@ -79,6 +90,7 @@ HELP = """Befehle. In der Gruppe als Antwort auf eine Nachricht dieses Bots oder
 /cancel – geplanten Neustart abbrechen
 /update – neuen Stand von twguard holen (ohne @botname: alle Server)
 /version – Version und Modus
+/run – vorab definierte Befehle und eigene Prüfungen (ohne @botname: alle Server, die welche haben)
 /language en – Sprache bis zum nächsten Neustart des Bots ändern (ohne @botname: alle Server)
 /mode auto – Modus bis zum nächsten Neustart des Bots ändern (auto oder observe; nur gezielt)
 /help – diese Hilfe (ohne @botname antwortet nur ein Server, gezielt jeder)
@@ -98,6 +110,7 @@ MENU = [
     ("cancel", "Geplanten Neustart abbrechen"),
     ("update", "Neuen Stand von twguard holen"),
     ("version", "Version und Modus"),
+    ("run", "Vorab definierte Befehle"),
     ("language", "Sprache bis zum Neustart ändern"),
     ("mode", "Modus bis zum Neustart ändern"),
     ("help", "Hilfe"),
@@ -170,6 +183,9 @@ class Bot:
         self.fetched_panel: dict = {}
         # Absender des gerade bearbeiteten Befehls (für das Protokoll einer Freigabe)
         self.sender: dict = {}
+        # Zuletzt mit „Ja“ bestätigter eigener Befehl und wann
+        self.job_thread: threading.Thread | None = None
+        self.confirmed: tuple[str, float] = ("", 0.0)
         self.last_tick = 0.0
         self.last_reboot_check = 0.0
         self.delete_warned = False
@@ -182,6 +198,7 @@ class Bot:
             "version": (self.cmd_version, False),
             "language": (self.cmd_language, False),
             "mode": (self.cmd_mode, False),
+            "run": (self.cmd_run, False),
             "details": (self.cmd_details, True),
             "approve": (self.cmd_approve, True),
             # Ohne @botname prüfen alle Server, wie die Taste „Alle prüfen“; gezielt nur einer
@@ -212,6 +229,7 @@ class Bot:
             self.handle_batch(self.fetch())
             self.watch_restart()
             self.check_restart_errors()
+            self.watch_jobs()
             if time.time() - self.last_tick >= TICK_SECONDS:
                 self.tick()
             # Vor jedem pump, nicht nur im Minutentakt: Endet die Ruhezeit zur Briefingzeit, kommen fällige
@@ -256,6 +274,8 @@ class Bot:
         return bool(self.fetch_failed_since) and time.time() - self.fetch_failed_since < UNREAD_MAX
 
     def startup(self) -> None:
+        if self.cfg.jobs_error:
+            log.warning(tr("Eigene Prüfungen und Befehle sind aus: %s"), self.cfg.jobs_error)
         self._set_menu()
         with state.locked(self.cfg.state_dir) as st:
             # Eine mit /language gewählte Sprache und ein mit /mode gewählter Modus gelten nur bis zum Neustart
@@ -292,6 +312,9 @@ class Bot:
         st.lingering = {}
         st.restart_watch = {}
         st.restart_suspects = {}
+        st.checks_due = time.time() + BOOT_DELAY
+        if st.job and not st.job.get("by"):
+            st.job = {}  # die Prüfungen laufen ohnehin gleich neu
         st.last_snapshot = {}  # nach dem Boot ist der Rückweg kein offener Punkt mehr
         st.unverified = ["reboot", "services"]
         st.reboot_planning = {}
@@ -345,6 +368,7 @@ class Bot:
         if rpmdb_changed:
             # Jemand hat Pakete geändert, z. B. per SSH selbst `zypper dup` ausgeführt
             self.check_reboot()
+            self.plan_checks(now + EXTERNAL_DELAY)
             if pending:
                 self.start_check()
         elif freed or now - self.last_reboot_check >= REBOOT_CHECK_SECONDS:
@@ -416,28 +440,40 @@ class Bot:
             resend = True
         if self._paused():
             return False  # Telegram verlangt eine Pause; der Rest wartet bis zum nächsten Aufruf
-        explicit = view is not None
         with state.locked(self.cfg.state_dir) as st:
             self._prune(st, now)
             due = due_issues(st, now, self.cfg.escalation)
+            # Ergebnis eines eigenen Auftrags (jobs): bleibt vorgemerkt, bis es gezeigt ist bzw. geklingelt hat; in
+            # der Ruhezeit wartet der Ton wie bei Erinnerungen
+            report = dict(st.job_report)
+            ringing = [k for k in report.get("alert") or [] if k in st.check_failures]
+            # Geklingelt wird nur mit der Übersicht, die den Fehler auch zeigt: Eine verlangte Ansicht geht vor, ein
+            # Ergebnis kommt danach
+            rings = bool(ringing) and not view and not in_quiet_hours(now, self.cfg.escalation.quiet_hours)
+            alert = alert or rings
             # Was gesendet wird; quittiert wird nur, was danach noch genauso besteht
             reminded = [(issue.kind, issue_identity(st, issue)) for issue in due]
             old = dict(st.messages.get(panel.TOPIC) or {})
             meta = dict(st.panel)
             # `alert`: etwas Neues, das nur in der Zustandsnachricht steht (Fehler nach einem Dienst-Neustart)
             fresh = resend or alert or bool(briefing) or bool(due) or not old
-            if due:
-                view = ""  # Eine Erinnerung zeigt die Übersicht
+            show_report = (bool(report.get("view")) and not due and not rings and not view
+                           and not briefing and not resend)
+            if show_report:
+                view = report["view"]
+            explicit = view is not None
+            if due or rings:
+                view = ""  # Eine Erinnerung und ein neuer Fehler zeigen die Übersicht
             elif view is None:
                 kept = meta.get("view", "")
                 # Die Rückfrage vor dem Einspielen verschwindet nach ihrer Frist von selbst, nicht erst nach VIEW_MAX
-                limit = CONFIRM_SECONDS if kept.startswith("confirm:") else VIEW_MAX
+                limit = CONFIRM_SECONDS if kept.startswith(("confirm:", "ask:")) else VIEW_MAX
                 view = "" if fresh or now - meta.get("view_at", 0) > limit else kept
             shown = self._render(st, now, due, bool(briefing), view)
             if view and not explicit and shown.overview != meta.get("overview"):
                 # Etwas hat sich geändert: zurück zur Übersicht, statt es hinter der Paketliste zu verstecken
                 view, shown = "", self._render(st, now, due, bool(briefing), "")
-            loud = alert or bool(due) or bool(briefing) and bool(st.issues or not self.cfg.briefing.silent)
+            loud = alert or bool(due) or bool(briefing) and bool(st.issues or st.check_failures or not self.cfg.briefing.silent)
             plan = state.pending_plan(st)
             fingerprint = plan.fingerprint if plan and plan.approvable else ""
         if fresh and old and time.time() < self.tg.send_paused_until:
@@ -446,16 +482,21 @@ class Bot:
             # bleiben fällig und kommen nach der Pause mit Ton
             fresh, reminded, briefing = False, [], ""
         if not fresh and shown.digest == meta.get("digest"):
+            self._report_done(report, show_report, [])
             return True
+        rang = False
         target = old if not fresh and messages.edit(self.tg, old, shown.text, shown.buttons) else None
         if target is None and self._paused():
             return False  # Bearbeiten scheiterte an der Wartezeit: nicht stattdessen neu senden
         if target is None:
             try:
                 target = messages.ref(self.tg.send(shown.text, silent=not loud, buttons=shown.buttons))
+                rang = loud
             except TelegramError as e:
                 self._pause(e)
                 log.debug(tr("Zustandsnachricht nicht gesendet: %s"), e)
+                if e.maybe_sent and loud and not view:
+                    self._report_done(report, False, ringing)
                 if e.maybe_sent and (reminded or briefing):
                     # Womöglich angekommen: als erinnert werten (nächste Stufe der Leiter), statt nach der Sendepause
                     # dieselbe Erinnerung noch einmal zu schicken (Entscheidung Hannes, F32). Die Nachricht selbst
@@ -475,10 +516,22 @@ class Bot:
             self._note_reminded(st, reminded, now)
             if briefing:
                 st.last_briefing_day = briefing
+        self._report_done(report, show_report, ringing if rang and not view else [])
         if old and not messages.same(old, target) and not messages.retire(self.tg, old):
             with state.locked(self.cfg.state_dir) as st:
                 st.stale_messages.append(old)
         return True
+
+    def _report_done(self, report: dict, shown: bool, rang: list[str]) -> None:
+        """Am Bericht eigener Aufträge streichen, was angekommen ist: die Ansicht, wenn inzwischen kein neuerer
+        Bericht da ist, und den Ton für genau die Prüfungen, mit denen geklingelt wurde."""
+        if not shown and not rang:
+            return
+        with state.locked(self.cfg.state_dir) as st:
+            now_open = st.job_report
+            view = "" if shown and now_open.get("at") == report.get("at") else now_open.get("view", "")
+            alert = [k for k in now_open.get("alert") or [] if k not in rang]
+            st.job_report = {**now_open, "view": view, "alert": alert} if view or alert else {}
 
     @staticmethod
     def _note_reminded(st: state.State, reminded: list, now: float) -> None:
@@ -710,6 +763,7 @@ class Bot:
                 if found is not None:
                     restarts.note(st, found, self.cfg.services.exclude)
                 panel.event(st, text, loud=loud)
+                st.checks_due = max(st.checks_due, now)  # eigene Prüfungen nach den Neustarts
                 if started:
                     # Läuft laut systemd heißt nicht, dass er arbeitet: nach einer Weile ins Journal sehen. Mit einer
                     # noch ausstehenden Prüfung zusammenführen, sonst ginge sie verloren (R8)
@@ -1234,6 +1288,14 @@ class Bot:
             "resolved": self.press_resolved,
             "dismiss": self.press_dismiss,
             "unit": self.press_unit,
+            "commands": self.press_commands,
+            "failed": self.press_failed,
+            "result": self.press_result,
+            "run": self.press_run,
+            "ask": self.press_ask,
+            "go": self.press_go,
+            "recheck": self.press_recheck,
+            "hush": self.press_hush,
             "services": self.press_services,
             "quiet": self.press_quiet,
         }.get(action)
@@ -1473,6 +1535,150 @@ class Bot:
             removed = st.restart_suspects.pop(name, None) is not None
         if removed:
             log.info(tr("Fehler von %s nach dem Neustart als unkritisch quittiert"), name)
+        self._answer(cq, tr("Hinweis ausgeblendet.") if removed else "")
+        self.pump(view="")
+
+    # --- Eigene Prüfungen und Befehle (jobs) ------------------------------
+
+    def plan_checks(self, at: float) -> None:
+        """Eigene Prüfungen ungefragt vormerken; `watch_jobs` startet sie, sobald nichts dagegen spricht."""
+        with state.locked(self.cfg.state_dir) as st:
+            # Nie früher als schon vorgemerkt: Nach dem Boot brauchen die Dienste ihre Zeit
+            st.checks_due = max(st.checks_due, at)
+
+    def run_job(self, kind: str, key: str, name: str, by: str = "") -> str:
+        """Auftrag reservieren und im Hintergrund starten (`self.job_thread`); Rückgabe: Ablehnung oder leer."""
+        with state.locked(self.cfg.state_dir) as st:
+            refused = busy.refusal("run" if by else "auto-checks", st)
+            if refused:
+                return refused
+            job = {**state.holder(), "id": uuid.uuid4().hex, "kind": kind, "key": key, "name": name, "by": by}
+            st.job = job
+            if key == "*":
+                st.checks_due = 0.0
+        if by:
+            log.info(tr("%s „%s“ gestartet von %s"), {"fix": tr("Abhilfe"), "command": tr("Befehl")}.get(kind, tr("Prüfung")),
+                     name, by)
+        self.job_thread = jobs.start(self.cfg, job)
+        return ""
+
+    def watch_jobs(self) -> None:
+        """Verwaiste Aufträge melden und fällige eigene Prüfungen starten; Ergebnisse zeigt `pump`."""
+        valid = {jobs.key(c) for c in self.cfg.checks}
+        now = time.time()
+        with state.locked(self.cfg.state_dir) as st:
+            # Die Prozesskennung allein genügt nicht: Der Träger ist ein Thread des Bots, der auch sterben kann, ohne
+            # sein Ergebnis abzulegen (z. B. Platte voll); sonst sperrte sein Auftrag alles Weitere (F46)
+            lost = st.job.get("pid") == os.getpid() and not (self.job_thread and self.job_thread.is_alive())
+            if st.job and (lost or not state.alive(st.job)):
+                # Der Bot oder sein Thread endete währenddessen, der Auftrag mit ihm. Nicht von selbst wiederholen: Ein Befehl,
+                # der den Bot neu startet, liefe sonst im Kreis
+                name = st.job.get("name", "")
+                log.warning(tr("%s: unterbrochen, Ergebnis unbekannt"), name)
+                panel.event(st, panel.line(self.cfg.hostname, "⚠️", tr(
+                    "{name}: unterbrochen, Ergebnis unbekannt.", name=escape(name))),
+                    loud=bool(st.job.get("by")))
+                st.job = {}
+            # Hinweise zu Prüfungen, die nicht mehr (so) in der Konfiguration stehen
+            st.check_failures = {k: f for k, f in st.check_failures.items() if k in valid}
+            if st.checks_due and not self.cfg.checks:
+                st.checks_due = 0.0
+            # Wer gerade eine Ansicht liest, soll nicht durch eine ungefragte Prüfung zur Übersicht zurückspringen
+            reading = (bool(st.job_report.get("view"))
+                       or bool(st.panel.get("view")) and now - st.panel.get("view_at", 0) < READING_SECONDS)
+            due = bool(st.checks_due) and now >= st.checks_due and not reading
+        if due:
+            self.run_job("checks", "*", tr("Eigene Prüfungen"))
+
+    def cmd_run(self, args: list[str], addressed: bool = False) -> Out | None:
+        """Die definierten Befehle zeigen. Argumente zählen nicht: Was läuft, steht nur in der Konfiguration."""
+        if self.cfg.jobs_error:
+            return Out(tr("Eigene Prüfungen und Befehle sind aus: {reason}", reason=escape(clip(self.cfg.jobs_error, 400))), ttl=LONG)
+        if not self.cfg.commands and not self.cfg.checks:
+            return Out(tr("Hier sind keine Befehle definiert ([[commands]] in config.toml)."), ttl=SHORT) if addressed else None
+        self.pump(resend=True, view="commands")
+        return None
+
+    def press_commands(self, cq: dict, pressed: dict, arg: str) -> None:
+        self._answer(cq)
+        self.pump(view="commands")
+
+    def press_result(self, cq: dict, pressed: dict, arg: str) -> None:
+        self._answer(cq)
+        self.pump(view="result")
+
+    def press_failed(self, cq: dict, pressed: dict, key: str) -> None:
+        self._answer(cq)
+        self.pump(view=f"failed:{key}")
+
+    def _start_job(self, cq: dict, kind: str, key: str) -> bool:
+        """Einen Eintrag der Konfiguration starten; `key` ist seine Kennung, nie ein Befehl. Rückgabe: gestartet."""
+        entries = self.cfg.commands if kind == "command" else self.cfg.checks
+        entry = jobs.find(entries, key)
+        if entry is None and not (kind == "checks" and key == "*" and entries) or kind == "fix" and entry and not entry.fix:
+            self._answer(cq, tr("Dieser Eintrag steht nicht mehr so in der Konfiguration."), alert=True)
+            self.pump(view="")
+            return False
+        name = entry.name if entry else tr("Eigene Prüfungen")
+        error = self.run_job(kind, key, name, by=user_name(cq.get("from") or {}))
+        self._answer(cq, error or tr("{name} läuft …", name=name), alert=bool(error))
+        if not error:
+            self.job_thread.join(QUICK_SECONDS)  # ein schneller Befehl zeigt so gleich sein Ergebnis
+        self.pump(view="")
+        return not error
+
+    def press_run(self, cq: dict, pressed: dict, key: str) -> None:
+        """Befehl aus der Liste: erst die Rückfrage, außer `confirm = false`."""
+        entry = jobs.find(self.cfg.commands, key)
+        if entry is None or not entry.confirm:
+            self._start_job(cq, "command", key)
+            return
+        self.press_ask(cq, pressed, f"command:{key}")
+
+    def press_ask(self, cq: dict, pressed: dict, arg: str) -> None:
+        """Rückfrage zeigen; ein Tipp allein startet nichts."""
+        refused = self.refused("run")
+        if refused:
+            self._answer(cq, plain(refused), alert=True)
+            return
+        self._answer(cq, tr("Bitte bestätigen"))
+        self.pump(view=f"ask:{arg}")
+
+    def press_go(self, cq: dict, pressed: dict, arg: str) -> None:
+        """„Ja“: gilt nur, solange die Rückfrage für genau diesen Eintrag steht (wie `press_confirm`)."""
+        with state.locked(self.cfg.state_dir) as st:
+            age = time.time() - st.panel.get("view_at", 0)
+            valid = st.panel.get("view") == f"ask:{arg}" and age <= CONFIRM_SECONDS
+            early = valid and age < CONFIRM_MIN
+            if valid and not early:
+                # Verbraucht, auch wenn Telegram die Nachricht gerade nicht nachführen lässt: ein zweiter Tipp auf
+                # dasselbe „Ja“ führt nichts noch einmal aus
+                st.panel = {**st.panel, "view": "", "digest": ""}
+        kind, _, key = arg.partition(":")
+        if early:
+            self._answer(cq, tr("Das war sehr schnell. Bitte lesen und noch einmal bestätigen."), alert=True)
+            return
+        if not valid and self.confirmed[0] == arg and time.time() - self.confirmed[1] < CONFIRM_SECONDS:
+            # Zweiter Tipp auf dasselbe „Ja“: Der Auftrag läuft schon oder zeigt gerade sein Ergebnis
+            self._answer(cq, tr("Schon gestartet, nicht noch einmal ausgeführt."))
+            self.pump()
+            return
+        if not valid or kind not in ("fix", "command"):
+            self._answer(cq, tr("Die Rückfrage ist abgelaufen, nichts ausgeführt."), alert=True)
+            self.pump(view="")
+            return
+        if self._start_job(cq, kind, key):
+            self.confirmed = (arg, time.time())
+
+    def press_recheck(self, cq: dict, pressed: dict, key: str) -> None:
+        self._start_job(cq, "checks", key)
+
+    def press_hush(self, cq: dict, pressed: dict, key: str) -> None:
+        """Hinweis auf eine fehlgeschlagene Prüfung ausblenden, bis sie das nächste Mal läuft."""
+        with state.locked(self.cfg.state_dir) as st:
+            removed = st.check_failures.pop(key, None)
+        if removed:
+            log.info(tr("Prüfung %s als unkritisch ausgeblendet"), removed["name"])
         self._answer(cq, tr("Hinweis ausgeblendet.") if removed else "")
         self.pump(view="")
 

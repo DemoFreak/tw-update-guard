@@ -269,7 +269,7 @@ class CheckTest(unittest.TestCase):
         with mock.patch.object(check, "RESTART_WAIT", 0), mock.patch.object(check.time, "sleep"):
             self.assertEqual(check.run(cfg), 0)
         self.apply.assert_not_called()
-        self.assertIn("nicht eingespielt", self.events()[-1])
+        self.assertIn("Nichts eingespielt", self.events()[-1])
         self.assertTrue(self.outbox()[-1]["loud"])
         with state.locked(cfg.state_dir) as st:
             self.assertEqual(st.approved_fingerprint, fingerprint)  # die Freigabe gilt beim nächsten Lauf

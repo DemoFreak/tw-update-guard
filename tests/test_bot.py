@@ -7,9 +7,9 @@ from pathlib import Path
 from unittest import mock
 
 import testlang  # noqa: F401
-from twguard import bot as bot_module, busy, check, ota, panel, restarts, state, zypper
+from twguard import bot as bot_module, busy, check, jobs, ota, panel, restarts, state, zypper
 from twguard.bot import Bot, parse_duration
-from twguard.config import Config
+from twguard.config import Check, Command, Config
 from twguard.i18n import current, set_language
 from twguard.telegram import TelegramError
 
@@ -1773,6 +1773,387 @@ class BotTest(unittest.TestCase):
             self.bot.clear_recovered(time.time())
         self.assertEqual(self.st().restart_suspects, {})
         self.assertNotIn("unit:apache2", actions(self.shown()[1]))
+
+    # --- Eigene Prüfungen und vorab definierte Befehle (Übergabe vom 2026-12-20) ---
+
+    def define(self, **kwargs):
+        """Je eine Prüfung und zwei Befehle; jobs.start wird nur aufgezeichnet, nichts ausgeführt."""
+        self.bot.cfg.checks = [Check("Apache", ["/usr/sbin/apachectl", "-t"], ["/usr/bin/systemctl", "restart", "apache2"])]
+        self.bot.cfg.commands = [Command("Platz", ["/usr/bin/df", "-h"], confirm=False), Command("Cache <leeren>", ["/bin/x", "a b"])]
+        self.started = mock.patch.object(jobs, "start").start()
+        mock.patch.object(bot_module, "CONFIRM_MIN", 0).start()
+        self.bot.job_thread = mock.Mock()
+        self.check_key, (self.free_key, self.ask_key) = jobs.key(self.bot.cfg.checks[0]), map(jobs.key, self.bot.cfg.commands)
+
+    def job(self):
+        return self.started.call_args.args[1]
+
+    def failed_check(self):
+        with state.locked(self.bot.cfg.state_dir) as st:
+            st.check_failures = {self.check_key: {"name": "Apache", "rc": 1, "error": "", "output": "Syntax <error>",
+                                                  "seconds": 0.1, "at": time.time(), "since": time.time()}}
+
+    def tap(self, data):
+        self.press(data, message_id=self.panel_id())
+
+    def test_run_lists_commands_and_ignores_arguments(self):
+        self.define()
+        self.bot.handle(message("/run rm -rf /"))  # ohne @botname: alle Server, die Befehle haben
+        self.started.assert_not_called()
+        self.assertEqual(actions(self.shown()[1]), [f"run:{self.free_key}", f"run:{self.ask_key}", "recheck:*", "back"])
+
+    def test_run_without_commands_is_silent_unless_addressed(self):
+        self.bot.handle(message("/run"))
+        self.assertEqual(self.tg.sent, [])
+        self.bot.handle(message("/run@server1_bot"))
+        self.assertIn("keine Befehle definiert", self.tg.sent[-1])
+        self.bot.pump()
+        self.assertNotIn("commands", actions(self.shown()[1]))
+
+    def test_command_asks_first_and_shows_what_runs(self):
+        self.define()
+        self.bot.pump()
+        self.tap("commands")
+        self.tap(f"run:{self.ask_key}")
+        self.started.assert_not_called()
+        text, buttons = self.shown()
+        self.assertIn("„Cache &lt;leeren&gt;“ ausführen?", text)
+        self.assertIn("/bin/x &#x27;a b&#x27;", text)
+        # Ein zweiter Tipp an dieselbe Stelle (links) bricht ab (F29)
+        self.assertEqual([b[1] for b in buttons[0]], ["back", f"go:command:{self.ask_key}"])
+        with self.assertLogs("twguard.bot", "INFO") as logs:
+            self.tap(f"go:command:{self.ask_key}")
+        self.assertIn("gestartet von", logs.output[0])
+        self.assertEqual((self.job()["kind"], self.job()["key"]), ("command", self.ask_key))
+        self.assertIn("Läuft: Cache &lt;leeren&gt;", self.shown()[0])
+
+    def test_confirm_false_starts_at_once(self):
+        self.define()
+        self.bot.pump()
+        self.tap(f"run:{self.free_key}")
+        self.assertEqual(self.job()["key"], self.free_key)
+
+    def test_yes_without_or_after_the_question_starts_nothing(self):
+        self.define()
+        self.bot.pump()
+        self.tap(f"go:command:{self.ask_key}")  # nie gefragt
+        self.tap(f"ask:command:{self.ask_key}")
+        self.tap(f"go:fix:{self.check_key}")    # nach etwas anderem gefragt
+        self.tap(f"ask:command:{self.ask_key}")
+        with state.locked(self.bot.cfg.state_dir) as st:
+            st.panel["view_at"] = time.time() - bot_module.CONFIRM_SECONDS - 1
+        self.tap(f"go:command:{self.ask_key}")  # zu spät
+        self.started.assert_not_called()
+        self.assertIn("abgelaufen", self.tg.answered[-1])
+
+    def test_unknown_or_changed_entry_starts_nothing(self):
+        self.define()
+        self.bot.pump()
+        self.tap(f"ask:command:{self.ask_key}")
+        self.bot.cfg.commands[1] = Command("Cache <leeren>", ["/bin/anders"])
+        self.tap(f"go:command:{self.ask_key}")
+        self.tap("run:/bin/sh")
+        self.tap("recheck:gibtesnicht")
+        self.started.assert_not_called()
+        self.assertIn("nicht mehr so in der Konfiguration", self.tg.answered[-1])
+
+    def test_confirm_cannot_be_skipped_by_kind(self):
+        # „recheck“ und „fix“ dürfen keinen Befehl starten, der eine Rückfrage verlangt
+        self.define()
+        self.bot.pump()
+        for data in (f"recheck:{self.ask_key}", f"ask:fix:{self.ask_key}", f"go:fix:{self.ask_key}", f"ask:command:{self.check_key}"):
+            self.tap(data)
+        self.started.assert_not_called()
+
+    def test_jobs_switched_off_show_the_reason(self):
+        self.define()
+        self.bot.cfg.checks, self.bot.cfg.commands, self.bot.cfg.jobs_error = [], [], "Eintrag <x> falsch"
+        self.bot.pump()
+        self.assertIn("sind aus: Eintrag &lt;x&gt; falsch", self.shown()[0])
+        self.assertNotIn("✅", self.shown()[0])
+        self.assertNotIn("commands", actions(self.shown()[1]))
+        self.tap(f"run:{self.free_key}")
+        self.bot.handle(message("/run@server1_bot"))
+        self.assertIn("sind aus", self.tg.sent[-1])
+        self.started.assert_not_called()
+
+    def test_foreign_user_starts_nothing(self):
+        self.define()
+        self.bot.pump()
+        self.press(f"run:{self.free_key}", user={"id": 666}, message_id=self.panel_id())
+        self.started.assert_not_called()
+
+    def test_failed_check_output_fix_and_hush(self):
+        self.define()
+        self.failed_check()
+        self.bot.pump()
+        text, buttons = self.shown()
+        self.assertIn("Prüfung „Apache“ fehlgeschlagen (Exit-Code 1)", text)
+        self.assertNotIn("✅", text)
+        self.tap(f"failed:{self.check_key}")
+        text, buttons = self.shown()
+        self.assertIn("Syntax &lt;error&gt;", text)
+        self.assertEqual(actions(buttons), [f"ask:fix:{self.check_key}", f"recheck:{self.check_key}", f"hush:{self.check_key}", "back"])
+        self.tap(f"ask:fix:{self.check_key}")
+        self.assertIn("systemctl restart apache2", self.shown()[0])
+        self.started.assert_not_called()
+        with self.assertLogs("twguard.bot", "INFO"):
+            self.tap(f"go:fix:{self.check_key}")
+        self.assertEqual(self.job()["kind"], "fix")
+        with state.locked(self.bot.cfg.state_dir) as st:
+            st.job = {}
+        with self.assertLogs("twguard.bot", "INFO"):
+            self.tap(f"hush:{self.check_key}")
+        self.assertEqual(self.st().check_failures, {})
+
+    def test_checks_run_when_due_and_free(self):
+        self.define()
+        with state.locked(self.bot.cfg.state_dir) as st:
+            st.checks_due = time.time() - 1
+            st.applying = state.holder()
+        self.bot.watch_jobs()
+        self.started.assert_not_called()  # wartet, bis das Einspielen fertig ist, und bleibt vorgemerkt
+        with state.locked(self.bot.cfg.state_dir) as st:
+            st.applying = {}
+        self.bot.watch_jobs()
+        self.assertEqual((self.job()["kind"], self.job()["key"], self.job()["by"]), ("checks", "*", ""))
+        self.assertEqual(self.st().checks_due, 0.0)
+        self.bot.watch_jobs()  # läuft noch: nicht noch einmal
+        self.started.assert_called_once()
+
+    def test_checks_planned_after_restart_external_change_and_boot(self):
+        self.define()
+        self.running("sshd")
+        self.found.return_value = []
+        self.finish_stage()
+        self.assertTrue(self.st().checks_due)
+        with state.locked(self.bot.cfg.state_dir) as st:
+            st.checks_due = 0.0
+        with state.locked(self.bot.cfg.state_dir) as st:
+            st.rpmdb_mtime = 1.0
+        with mock.patch.object(self.bot, "_rpmdb_mtime", return_value=2.0), mock.patch.object(self.bot, "check_reboot"):
+            self.bot.tick()
+        self.assertGreater(self.st().checks_due, time.time())
+        with state.locked(self.bot.cfg.state_dir) as st:
+            st.checks_due = 0.0
+        with state.locked(self.bot.cfg.state_dir) as st:
+            self.bot.after_boot(st)
+        self.assertGreater(self.st().checks_due, time.time())
+
+    def report(self, **report):
+        with state.locked(self.bot.cfg.state_dir) as st:
+            st.job_report = {"view": "", "alert": [], "at": time.time(), **report}
+            if report.get("view"):
+                st.last_run = {"kind": "command", "key": self.free_key, "name": "Platz", "rc": 0, "error": "", "seconds": 0.2,
+                               "output": "50 % <frei>", "by": "@admin", "at": time.time()}
+
+    def test_result_is_shown_and_new_failure_rings(self):
+        self.define()
+        self.bot.cfg.escalation.quiet_hours = ""
+        self.bot.pump()
+        sent = len(self.tg.sent)
+        self.report(view="result")
+        self.bot.pump()
+        self.assertIn("50 % &lt;frei&gt;", self.shown()[0])
+        self.assertIn("gestartet von @admin", self.shown()[0])
+        self.assertEqual(len(self.tg.sent), sent)  # bearbeitet, keine neue Nachricht
+        self.bot.pump()
+        self.assertIn("50 % &lt;frei&gt;", self.shown()[0])
+        self.tap("back")
+        self.assertNotIn("50 %", self.shown()[0])
+        self.tap("commands")
+        self.assertIn("result", actions(self.shown()[1]))
+        self.tap("result")
+        self.assertIn("50 %", self.shown()[0])
+        self.failed_check()
+        self.report(alert=[self.check_key])
+        self.bot.pump()
+        self.assertEqual(len(self.tg.sent), sent + 1)
+        self.assertFalse(self.tg.silent[-1])
+        self.bot.pump()
+        self.assertEqual(len(self.tg.sent), sent + 1)
+        self.assertEqual(self.st().job_report, {})
+
+    def test_alert_waits_until_it_can_be_sent(self):
+        self.define()
+        self.bot.cfg.escalation.quiet_hours = ""
+        self.bot.pump()
+        sent = len(self.tg.sent)
+        self.failed_check()
+        self.report(alert=[self.check_key], view="result")
+        self.bot.fetch_failed_since = time.time()  # Abruf gestört: nichts senden
+        self.bot.pump()
+        self.assertTrue(self.st().job_report["alert"])
+        self.bot.fetch_failed_since = 0.0
+        self.tg.send_paused_until = time.time() + 60  # nur bearbeiten erlaubt: gezeigt, aber ohne Ton
+        self.bot.pump()
+        self.assertEqual(len(self.tg.sent), sent)
+        self.assertEqual((self.st().job_report["view"], self.st().job_report["alert"]), ("result", [self.check_key]))
+        self.tg.send_paused_until = 0.0
+        self.bot.pump()
+        self.assertEqual((len(self.tg.sent), self.tg.silent[-1]), (sent + 1, False))
+        self.assertIn("fehlgeschlagen", self.shown()[0])  # geklingelt wird mit dem Fehler, nicht mit dem Ergebnis
+        self.bot.pump()
+        self.assertIn("50 %", self.shown()[0])  # das Ergebnis folgt danach, still
+        self.assertEqual(len(self.tg.sent), sent + 1)
+        self.assertEqual(self.st().job_report, {})
+
+    def test_requested_view_does_not_swallow_the_alert(self):
+        self.define()
+        self.bot.cfg.escalation.quiet_hours = ""
+        self.bot.pump()
+        sent = len(self.tg.sent)
+        self.failed_check()
+        self.report(alert=[self.check_key])
+        self.tap("commands")
+        self.assertEqual(len(self.tg.sent), sent)
+        self.assertEqual(self.st().job_report["alert"], [self.check_key])
+        self.bot.pump()
+        self.assertEqual((len(self.tg.sent), self.tg.silent[-1]), (sent + 1, False))
+        self.assertIn("fehlgeschlagen", self.shown()[0])
+
+    def test_job_ending_while_sending_does_not_ring_twice(self):
+        self.define()
+        self.bot.cfg.escalation.quiet_hours = ""
+        self.bot.pump()
+        self.failed_check()
+        self.report(alert=[self.check_key])
+        send = self.tg.send
+
+        def slow(*args, **kwargs):
+            with state.locked(self.bot.cfg.state_dir) as st:
+                st.job_report = {**st.job_report, "at": time.time() + 1}
+            return send(*args, **kwargs)
+        with mock.patch.object(self.tg, "send", side_effect=slow):
+            self.bot.pump()
+        self.assertEqual(self.st().job_report, {})
+
+    def test_alert_waits_for_the_end_of_quiet_hours(self):
+        self.define()
+        self.bot.pump()
+        sent = len(self.tg.sent)
+        self.failed_check()
+        self.report(alert=[self.check_key])
+        with mock.patch.object(bot_module, "in_quiet_hours", return_value=True):
+            self.bot.pump()
+        self.assertEqual(len(self.tg.sent), sent)
+        self.assertIn("fehlgeschlagen", self.shown()[0])  # schon zu sehen, nur ohne Ton
+        with mock.patch.object(bot_module, "in_quiet_hours", return_value=False):
+            self.bot.pump()
+        self.assertFalse(self.tg.silent[-1])
+
+    def test_yes_is_used_up_even_if_telegram_pauses(self):
+        self.define()
+        self.bot.pump()
+        self.tap(f"ask:command:{self.ask_key}")
+        with mock.patch.object(self.bot, "pump"), self.assertLogs("twguard.bot", "INFO"):
+            self.tap(f"go:command:{self.ask_key}")
+            with state.locked(self.bot.cfg.state_dir) as st:
+                st.job = {}
+            self.tap(f"go:command:{self.ask_key}")
+        self.started.assert_called_once()
+        self.assertIn("nicht noch einmal", self.tg.answered[-1])
+
+    def test_double_tap_does_not_confirm(self):
+        # F45: „Ja“ kann dort liegen, wo eben der Startknopf war
+        self.define()
+        self.bot.pump()
+        with mock.patch.object(bot_module, "CONFIRM_MIN", 2):
+            self.tap(f"run:{self.ask_key}")
+            self.tap(f"go:command:{self.ask_key}")
+            self.started.assert_not_called()
+            with state.locked(self.bot.cfg.state_dir) as st:
+                st.panel["view_at"] -= 3  # die Rückfrage steht noch und gilt nach kurzem Lesen
+            with self.assertLogs("twguard.bot", "INFO"):
+                self.tap(f"go:command:{self.ask_key}")
+        self.started.assert_called_once()
+
+    def test_refused_yes_is_not_called_started(self):
+        self.define()
+        self.bot.pump()
+        self.tap(f"ask:command:{self.ask_key}")
+        with state.locked(self.bot.cfg.state_dir) as st:
+            st.applying = state.holder()
+        self.tap(f"go:command:{self.ask_key}")
+        self.tap(f"go:command:{self.ask_key}")
+        self.started.assert_not_called()
+        self.assertIn("nichts ausgeführt", self.tg.answered[-1])
+
+    def test_dead_thread_does_not_block_for_ever(self):
+        self.define()
+        with state.locked(self.bot.cfg.state_dir) as st:
+            st.job = {**state.holder(), "name": "Platz", "by": "@admin"}
+        self.bot.watch_jobs()
+        self.assertTrue(self.st().job)  # läuft noch
+        self.bot.job_thread.is_alive.return_value = False
+        with self.assertLogs("twguard.bot", "WARNING"):
+            self.bot.watch_jobs()
+        self.assertEqual(self.st().job, {})
+
+    def test_briefing_and_status_show_the_overview_before_a_result(self):
+        self.define()
+        self.bot.pump()
+        for wanted in ({"briefing": "2026-12-20"}, {"resend": True}):
+            self.report(view="result")
+            self.bot.pump(**wanted)
+            self.assertNotIn("50 %", self.shown()[0])
+            self.bot.pump()
+            self.assertIn("50 %", self.shown()[0])
+            self.tap("back")
+
+    def test_briefing_rings_while_a_check_fails(self):
+        # F49: sonst ginge ein verpasster Ton unter
+        self.define()
+        self.bot.pump(briefing="2026-12-20")
+        self.assertTrue(self.tg.silent[-1])
+        self.failed_check()
+        self.bot.pump(briefing="2026-12-21")
+        self.assertFalse(self.tg.silent[-1])
+        self.assertIn("fehlgeschlagen", self.shown()[0])
+
+    def test_due_checks_wait_while_someone_reads(self):
+        self.define()
+        self.bot.pump()
+        self.tap("commands")
+        with state.locked(self.bot.cfg.state_dir) as st:
+            st.checks_due = 1.0
+        self.bot.watch_jobs()
+        self.started.assert_not_called()
+        self.tap("back")
+        self.bot.watch_jobs()
+        self.started.assert_called_once()
+
+    def test_checks_after_boot_are_not_brought_forward(self):
+        self.define()
+        self.bot.plan_checks(time.time() + 180)
+        due = self.st().checks_due
+        self.bot.plan_checks(time.time() + 60)
+        self.assertEqual(self.st().checks_due, due)
+
+    def test_job_interrupted_by_bot_restart_is_reported_not_repeated(self):
+        self.define()
+        with state.locked(self.bot.cfg.state_dir) as st:
+            st.job = {"pid": 1, "boot": "anderer", "name": "Platz", "by": "@admin"}
+        with self.assertLogs("twguard.bot", "WARNING"):
+            self.bot.watch_jobs()
+        self.assertEqual(self.st().job, {})
+        self.assertIn("Ergebnis unbekannt", self.st().outbox[-1]["text"])
+        self.started.assert_not_called()
+
+    def test_end_of_long_output_is_shown(self):
+        for output in ("\n".join(map(str, range(5000))) + "\nURSACHE", "<&>" * 3000 + "URSACHE"):
+            text = panel.clip_tail(output, 2800)
+            self.assertLessEqual(len(text), 2800)
+            self.assertTrue(text.endswith("URSACHE"))
+            self.assertNotRegex(text.replace("&lt;", "").replace("&gt;", "").replace("&amp;", ""), "[&;]")
+
+    def test_long_output_fits_into_a_message(self):
+        self.define()
+        with state.locked(self.bot.cfg.state_dir) as st:
+            st.last_run = {"kind": "command", "key": "x", "name": "Platz", "rc": 1, "error": "e" * 900, "seconds": 1,
+                           "output": "<&>" * 2000, "by": "@admin", "at": time.time()}
+            for view in ("result",):
+                self.assertLessEqual(len(panel.render(self.bot.cfg, st, time.time(), view=view).text), 4096)
 
     def test_harmless_errors_hide_the_hint_without_restart(self):
         with state.locked(self.bot.cfg.state_dir) as st:

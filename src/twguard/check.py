@@ -138,10 +138,11 @@ def _reserve(cfg: Config, configured: str, approved: bool) -> tuple[str, dict]:
             if not found:
                 st.applying = state.holder()
                 return "apply", dict(st.applying)
-        # Auf einen Dienst-Neustart lohnt das Warten, er endet in Minuten; alles andere weist ab
-        kinds = {kind for kind, _ in found}
-        if kinds != {busy.RESTART}:
-            kind, reason = next((k, text) for k, text in found if k != busy.RESTART)
+        # Auf einen Dienst-Neustart oder einen eigenen Befehl lohnt das Warten, beides endet in Minuten; alles
+        # andere weist ab
+        short = (busy.RESTART, busy.JOB)
+        if any(kind not in short for kind, _ in found):
+            kind, reason = next((k, text) for k, text in found if k not in short)
             log.warning(tr("nichts eingespielt: %s"), reason)
             # Auch ohne Anfrage (Timer) melden, sonst bliebe z. B. ein stummes logind unbemerkt; nur der
             # andere Prüflauf meldet sein Ergebnis selbst
@@ -154,13 +155,12 @@ def _reserve(cfg: Config, configured: str, approved: bool) -> tuple[str, dict]:
             break
         if not waiting:
             waiting = True
-            log.info(tr("Dienste werden neu gestartet, das Einspielen wartet"))
-            phase(cfg, "wait-restart")
+            log.info(tr("das Einspielen wartet: %s"), found[0][1])
+            phase(cfg, "wait-restart", found[0][1])
         time.sleep(RESTART_POLL)
-    log.warning(tr("Neustart von Diensten läuft noch, nichts eingespielt"))
+    log.warning(tr("nichts eingespielt: %s"), found[0][1])
     note(cfg, panel.line(cfg.hostname, "⏸️", tr(
-        "Der Neustart von Diensten läuft noch, das Update wurde nicht eingespielt. Der nächste Prüflauf "
-        "versucht es erneut.")), loud=True)
+        "Nichts eingespielt: {reason}. Der nächste Prüflauf versucht es erneut.", reason=escape(found[0][1]))), loud=True)
     return "busy", {}
 
 
@@ -172,6 +172,8 @@ def _release(cfg: Config, mine: dict) -> None:
             # Was das eigene Einspielen an der rpm-Datenbank geändert hat, soll der Bot nicht als Änderung von
             # außen werten und einen weiteren Prüflauf anstoßen (F39)
             st.rpmdb_mtime = zypper.rpmdb_mtime()
+            # Eigene Prüfungen nach dem Einspielen, auch wenn es scheiterte; der Bot führt sie aus
+            st.checks_due = max(st.checks_due, time.time())
 
 
 def _run(cfg: Config, dry_run: bool, configured: str | None = None, requested: bool = False) -> int:

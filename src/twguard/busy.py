@@ -29,6 +29,7 @@ APPLY = "apply"        # ein Prüflauf spielt ein
 CHECK = "check"        # twguard-check.service läuft
 RESTART = "restart"    # Dienste werden neu gestartet
 UPDATE = "update"      # OTA-Update von twguard läuft
+JOB = "job"            # eine eigene Prüfung oder ein vorab definierter Befehl läuft (jobs)
 
 # Welche Vorgänge eine Aktion abweisen. Auf eine belegte Paketverwaltung warten Prüfen und Einspielen
 # selbst (zypper meldet sie mit Exit-Code 7), das Einspielen außerdem auf einen Dienst-Neustart.
@@ -44,16 +45,21 @@ BLOCKERS = {
     # Aufschieben ändert nichts am System; während Prüfen und Einspielen ist es nur sinnlos, danach steht der
     # Punkt neu oder ist erledigt. Ein Druck von einer noch nicht nachgeführten Nachricht bekommt den Grund
     "later": (CHECK, APPLY),
-    "apply": (SHUTDOWN, UNKNOWN, APPLY, UPDATE, RESTART),
-    "reboot": (SHUTDOWN, UNKNOWN, ZYPP, APPLY, RESTART, UPDATE),
-    "restart": (SHUTDOWN, UNKNOWN, ZYPP, APPLY, CHECK, RESTART, UPDATE),
-    "update": (SHUTDOWN, UNKNOWN, APPLY, RESTART, UPDATE),
+    "apply": (SHUTDOWN, UNKNOWN, APPLY, UPDATE, RESTART, JOB),
+    "reboot": (SHUTDOWN, UNKNOWN, ZYPP, APPLY, RESTART, UPDATE, JOB),
+    "restart": (SHUTDOWN, UNKNOWN, ZYPP, APPLY, CHECK, RESTART, UPDATE, JOB),
+    "update": (SHUTDOWN, UNKNOWN, APPLY, RESTART, UPDATE, JOB),
+    # Eigene Prüfung, Abhilfe oder Befehl auf Knopfdruck; ungefragte Prüfungen warten außerdem, bis die
+    # Paketverwaltung frei ist, sonst prüften sie einen Zwischenstand
+    "run": (SHUTDOWN, APPLY, RESTART, UPDATE, JOB),
+    "auto-checks": (SHUTDOWN, ZYPP, APPLY, CHECK, RESTART, UPDATE, JOB),
 }
 
 # Welche Aktion eine Schaltfläche auslöst, nach dem Anfang ihrer Callback-Daten; die übrigen (Details,
 # Aufschub, Abbrechen …) ändern nichts am System und bleiben immer
 BUTTON_ACTIONS = {"check": "start-check", "approve": "approve", "confirm": "approve", "later": "later",
-                  "reboot": "reboot", "restart": "restart", "services": "restart", "update": "update"}
+                  "reboot": "reboot", "restart": "restart", "services": "restart", "update": "update",
+                  "run": "run", "ask": "run", "go": "run", "recheck": "run"}
 
 CHECK_UNIT = "twguard-check.service"
 # Vorgänge, bei denen eine Aktion still nichts tut statt abgewiesen zu werden: Ein zweites Anstoßen während
@@ -167,6 +173,8 @@ def blockers(action: str, st: State, seen: bool = False) -> list[tuple[str, str]
         found.append((RESTART, tr("Dienste werden gerade neu gestartet")))
     if UPDATE in kinds and update_running(st):
         found.append((UPDATE, tr("ein Update von twguard läuft")))
+    if JOB in kinds and state.alive(st.job):
+        found.append((JOB, tr("{name} läuft noch", name=st.job.get("name", ""))))
     if CHECK in kinds and (bool(st.activity.get("check")) if seen else check_running()):
         found.append((CHECK, tr("ein Prüflauf läuft")))
     return found
